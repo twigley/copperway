@@ -40,6 +40,11 @@ def plain(name: str) -> str:
     return re.sub(r"\{(\w+)\}", lambda m: _ESCAPED.get(m[1], m[0]), name)
 
 
+def by_plain(nets) -> dict[str, str]:
+    """{the name in KiCad's reports: the name in the board file}, to find the net of a row of KiCad's lists."""
+    return {plain(n): n for n in nets}
+
+
 def _names(names, most: int = 8) -> str:
     names = list(names)
     return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")

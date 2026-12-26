@@ -247,6 +247,17 @@ def test_reasons_match_kicads_rows(tmp_path):
     assert describe(rows[0]).endswith("(other nets hold the room)")
 
 
+def test_a_net_with_a_slash_in_its_name_keeps_its_reason(tmp_path):
+    # the board file has A{slash}1 where KiCad's report has A/1
+    r = _run(_board(tmp_path, 10, 10, [("A1", 0.9, 5, "A{slash}1"), ("A2", 9.1, 5, "A{slash}1"),
+                                       ("B1", 5, 0.9, "B{slash}1"), ("B2", 5, 9.1, "B{slash}1")]))
+    out = why.explain(r, cap_s=30)
+    (row,) = out["connections"]
+    rows = [_kicad(row["net"].replace("{slash}", "/"), *(("pad", e["part"], "1", e["x"], e["y"]) for e in row["ends"]))]
+    why.attach(r, rows, out)
+    assert rows[0]["reason"] == {"category": row["category"], "connection": 0, "match": "ends"} and row["in_kicad"]
+
+
 def test_counts_reach_the_message_and_the_report(tmp_path, capsys):
     reasons = {"by_category": by_category(["no_way", "congestion", "congestion"])}
     assert list(reasons["by_category"]) == ["no_way", "congestion"] and set(reasons["by_category"]) <= set(REASONS)

@@ -157,9 +157,11 @@ def jobs(r, board: Path, unconnected: list[dict], budget_s: float) -> list[dict]
     than the router itself has them open. `board` is the written board with its pours filled. The caller takes back
     what does not help (drop)."""
     from ..verify.opens import open_connections
+    from .chosen import by_plain
     from .quality import _copper
     b, g, end = r.b, r.g, time.monotonic() + budget_s
-    seen = Counter(row["net"] for row in open_connections(unconnected))
+    ours = by_plain(b.nets)
+    seen = Counter(ours.get(row["net"], row["net"]) for row in open_connections(unconnected))
     left = Counter(b.nets[j["net"]] for j in r.jobs if j["path"] is None)
     nets = [n for n in sorted(seen, key=str) if n in g.net_id and seen[n] > left[n]]
     if not nets:
