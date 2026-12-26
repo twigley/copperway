@@ -54,6 +54,22 @@ def test_a_cut_pour_gets_a_track_from_one_half_to_the_other(tmp_path):
     assert r.items()[1] == [] and all(s[5] == "S" for s in r.items()[0])  # as before
 
 
+def test_a_net_with_a_slash_in_its_name_is_joined_too(tmp_path):
+    # the board file has V{slash}A where KiCad's report has V/A
+    p, q = tmp_path / "cut.kicad_pcb", tmp_path / "slash.kicad_pcb"
+    _cut(p)
+    q.write_text(p.read_text().replace('"GND"', '"V{slash}A"'))
+    r = Router(bmod.load(q), 0.1, "cpu")
+    said = [{"items": [{"description": i["description"].replace("GND", "V/A")} for i in o["items"]]} for o in OPEN]
+    assert rejoin.jobs(r, q, said, 60) == []  # nothing is routed: the router has it open too
+    r.jobs = [j for j in r.jobs if r.b.nets[j["net"]] == "S"]
+    r.by_net = {j["net"]: [j] for j in r.jobs}
+    r.route_batch(r.jobs, 0.0, hard=True)
+    r._refresh(set(r.by_net))
+    (j,) = rejoin.jobs(r, q, said, 60)
+    assert r.b.nets[j["net"]] == "V{slash}A" and not any(len(c) for c in r.all_conflicts())
+
+
 def test_nothing_happens_where_the_router_knows_the_open_connection(tmp_path):
     p = tmp_path / "cut.kicad_pcb"
     r = Router(_cut(p), 0.1, "cpu")  # nothing is routed: one GND connection is open in the router too

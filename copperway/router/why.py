@@ -28,6 +28,7 @@ from scipy.sparse.csgraph import connected_components
 
 from ..verify.opens import by_category
 from . import grid as gridmod
+from .chosen import by_plain
 from .grid import FREE, margin, pad_dist
 
 CAP_SHARE, CAP_MIN_S, CAP_MAX_S = 0.05, 3.0, 30.0  # time limit: a share of the run's budget, within these seconds
@@ -501,7 +502,9 @@ def attach(r, opens: list[dict], reasons: dict) -> None:
     used: set = set()
     for o in opens:
         o["reason"] = {"category": "settled", "connection": None, "match": None}
-    for net in sorted({o["net"] for o in opens if o["net"] in g.net_id}):
+    ours = by_plain(b.nets)
+    net_of = [ours.get(o["net"], o["net"]) for o in opens]
+    for net in sorted({n for n in net_of if n in g.net_id}):
         k = g.net_id[net]
         cand = [n for n, t in enumerate(todo) if t[0] == k]
         if not cand:
@@ -533,7 +536,7 @@ def attach(r, opens: list[dict], reasons: dict) -> None:
             if own:
                 return find(r.group[min(own, key=lambda q: math.dist(r.where[q], (e["x"], e["y"])))])
             return find(points[int(np.hypot(at[:, 0] - e["x"], at[:, 1] - e["y"]).argmin())][2])
-        mine, score = [o for o in opens if o["net"] == net], []
+        mine, score = [o for o, n in zip(opens, net_of) if n == net], []
         for a, o in enumerate(mine):
             have = {piece(e) for e in o["ends"]}
             for n in cand:
