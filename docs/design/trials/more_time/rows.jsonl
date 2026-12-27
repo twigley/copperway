@@ -1,0 +1,12 @@
+{"board": "zynq-som-pinguz", "budget": 300, "code": 2, "wall": 566, "open": 45, "conn": 1058, "err": 0, "why": {"no_way": 2, "congestion": 19, "ripped": 24}, "search": 307.9}
+{"board": "zynq-som-pinguz", "budget": 1800, "code": 2, "wall": 2016, "open": 17, "conn": 1058, "err": 0, "why": {"no_way": 2, "congestion": 10, "ripped": 5}, "search": 1761.7}
+{"board": "cm4-baseboard", "budget": 300, "code": 2, "wall": 615, "open": 46, "conn": 1426, "err": 0, "why": {"time": 46}, "search": 307.5}
+{"board": "cm4-baseboard", "budget": 1800, "code": 2, "wall": 2079, "open": 12, "conn": 1426, "err": 0, "why": {"congestion": 5, "ripped": 7}, "search": 1702.8}
+{"board": "moteus-r5", "budget": 300, "code": 2, "wall": 302, "open": 14, "conn": 460, "err": 0, "why": {"no_way": 4, "congestion": 8, "ripped": 2}, "search": 269.1}
+{"board": "moteus-r5", "budget": 1800, "code": 2, "wall": 1618, "open": 13, "conn": 460, "err": 0, "why": {"no_way": 4, "congestion": 4, "ripped": 5}, "search": 1586.0}
+{"board": "ottercast-audio-v2", "budget": 300, "code": 2, "wall": 332, "open": 37, "conn": 574, "err": 0, "why": {"no_way": 15, "congestion": 17, "ripped": 5}, "search": 298.5}
+{"board": "ottercast-audio-v2", "budget": 1800, "code": 2, "wall": 1814, "open": 23, "conn": 574, "err": 0, "why": {"no_way": 15, "congestion": 8}, "search": 1781.4}
+{"board": "twistedfields-rp2040-base", "budget": 300, "code": 2, "wall": 358, "open": 12, "conn": 735, "err": 0, "why": {"congestion": 8, "ripped": 4}, "search": 292.7}
+{"board": "twistedfields-rp2040-base", "budget": 1800, "code": 2, "wall": 1654, "open": 5, "conn": 737, "err": 0, "why": {"congestion": 5}, "search": 1591.7}
+{"board": "machdyne-sechzig-mx2", "budget": 300, "code": 2, "wall": 325, "open": 11, "conn": 451, "err": 0, "why": {"congestion": 7, "ripped": 3, "outside_window": 1}, "search": 293.8}
+{"board": "machdyne-sechzig-mx2", "budget": 1800, "code": 0, "wall": 1721, "open": 0, "conn": 451, "err": 0, "why": {}, "search": 1668.1}
