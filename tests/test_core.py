@@ -128,3 +128,39 @@ def test_core_footprints_match_torch(monkeypatch):
     assert torch.equal(old[1], new[1]) and torch.equal(old[2], new[2])
     assert torch.equal(kept[0], new[1]) and torch.equal(kept[1], new[2])  # (and the run kept its counts right)
     assert int(r._bits.abs().max()) == 0
+
+
+@pytest.mark.skipif(not hasattr(pc, "relax_tiles"), reason="needs a pcbroute_core with relax_tiles")
+@pytest.mark.parametrize("shape", [(1, 1, 7, 5), (3, 2, 40, 63), (2, 4, 130, 257), (1, 8, 300, 129), (5, 6, 64, 96)])
+@pytest.mark.parametrize("seed", range(4))
+def test_tiles_find_the_lowest_cost(shape, seed, monkeypatch):
+    """The search in tiles gives each job a path with the cost of the full relaxation, or none where there is none."""
+    from copperway.router import grid as gridmod
+    B, L, H, W = shape
+    g = torch.Generator(device="cuda").manual_seed(seed)
+    C = torch.rand(B, L, H, W, device="cuda", generator=g) * 3 + 1
+    C[torch.rand(C.shape, device="cuda", generator=g) < 0.05] = 400.0  # cells in conflict
+    C[torch.rand(C.shape, device="cuda", generator=g) < (0.45 if seed == 3 else 0.2)] = float("inf")
+    CV = torch.rand(B, H, W, device="cuda", generator=g) * 8 + 1
+    CV[torch.rand(CV.shape, device="cuda", generator=g) < 0.7] = float("inf")
+    pick = lambda n: torch.stack([torch.randint(k, (n,), device="cuda", generator=g) for k in (L, H, W)], 1).cpu().numpy()  # noqa: E731
+    jobs = [{"net": 0, "win": (0, H, 0, W), "src": pick(3), "dst": pick(1 + 40 * b), "via_end": b % 2 == 1} for b in range(B)]
+    fake = type("G", (), {"device": "cuda", "L": L})()
+
+    def cost(b, p):
+        if p is None:
+            return None
+        c = 0.0
+        for q, r in zip(p[:-1], p[1:]):
+            c += CV[b, r[1], r[2]].item() if q[0] != r[0] else C[b, r[0], r[1], r[2]].item() * (2 ** 0.5 if q[1] != r[1] and q[2] != r[2] else 1)
+        return c + (CV[b, p[-1][1], p[-1][2]].item() if jobs[b]["via_end"] else 0.0)
+
+    found = {}
+    for tiles in (False, True):
+        monkeypatch.setattr(gridmod, "TILES", tiles)
+        js = [dict(j) for j in jobs]
+        paths = gridmod.search(fake, js, C.clone(), CV.clone(), settle=True)
+        found[tiles] = [(cost(b, p), j["unreachable"]) for b, (p, j) in enumerate(zip(paths, js))]
+    for (a, ua), (b, ub) in zip(found[False], found[True]):
+        assert (a is None) == (b is None) and ua == ub
+        assert a is None or b == pytest.approx(a, rel=1e-4)

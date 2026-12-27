@@ -59,6 +59,7 @@ struct Core {
     others: Function,
     costs: [Function; 2], // owner maps int16, int32
     foot: Option<[Function; 4]>, // foot_mark (owner maps int16, int32), foot_count, foot_clear: Nvidia only
+    tiles: Option<[Function; 4]>, // tile_relax, tile_via, tile_best, tile_end: Nvidia only
     arch: String,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
@@ -74,7 +75,11 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
         Driver::Cuda(_) => Some([func("foot_mark_i16")?, func("foot_mark_i32")?, func("foot_count")?, func("foot_clear")?]),
         Driver::Hip(_) => None,
     };
-    Ok(Core { foot, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
+    let tiles = match &driver {
+        Driver::Cuda(_) => Some([func("tile_relax")?, func("tile_via")?, func("tile_best")?, func("tile_end")?]),
+        Driver::Hip(_) => None,
+    };
+    Ok(Core { foot, tiles, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
               targets: func("targets")?, round_begin: func("round_begin")?, round_end: func("round_end")?,
               own_mark: func("own_mark")?, others: func("others")?, costs: [func("costs_i16")?, func("costs_i32")?],
               arch, driver })
@@ -264,6 +269,42 @@ fn relax(d: u64, c_: u64, ct: u64, dt: u64, cv: u64, tgt: u64, prev: u64, state:
     Ok(host[4] as i64)
 }
 
+/// The search in tiles (kernels.cu tile_relax): D to the fixed point, except where no better path can go. Nvidia only.
+/// D (B, L, H, W) float32 in place, C, CV (B, H, W); bx (B, 6) float32 (kernels.cu); best (B,) float32 inf; act (2 x tiles,) and
+/// col (B x tile rows x tile columns,) uint8 zeros; tgt (B, T) int64 flat cells
+/// per job; state (5,) int32 zeros. The host reads the state after `first` passes, then after each `more`. Returns the passes used.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn relax_tiles(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64, tgt: u64, state: u64, b: i64, l: i64,
+               h: i64, w: i64, t: i64, most: i32, first: i64, more: i64, max_iter: i64, stream: u64) -> PyResult<i64> {
+    let c = core()?;
+    let f = c.tiles.ok_or_else(|| PyRuntimeError::new_err("no tiles on this card"))?;
+    let columns = b * ((h + 31) / 32) * ((w + 31) / 32);
+    let (tiles, n) = (columns * l, b * t);
+    let mut host = [0i32; 5];
+    let (mut it, mut chunk) = (0i64, first);
+    while it < max_iter {
+        for _ in 0..chunk.min(max_iter - it) {
+            let (mut d_, mut cc, mut cvv, mut bx_, mut be, mut ac, mut co, mut st) = (d, c_, cv, bx, best, act, col, state);
+            let (mut l_, mut h_, mut w_, mut nt, mut i_, mut k) = (l as i32, h as i32, w as i32, tiles as i32, it as i32, most);
+            launch(c, f[0], (tiles as u32, 1), 32, stream, args!(d_, cc, bx_, be, ac, co, st, l_, h_, w_, nt, i_, k))?;
+            if l > 1 {
+                launch(c, f[1], (columns as u32, 1), 256, stream, args!(d_, cvv, bx_, be, ac, co, st, l_, h_, w_, nt, i_))?;
+            }
+            let (mut tg, mut n_, mut t_, mut cells, mut hw) = (tgt, n, t, l * h * w, h * w);
+            launch(c, f[2], (((n + 255) / 256) as u32, 1), 256, stream, args!(d_, cvv, bx_, tg, be, st, n_, t_, cells, hw))?;
+            launch(c, f[3], (1, 1), 1, stream, args!(st))?;
+            it += 1;
+        }
+        c.driver.read(host.as_mut_ptr() as *mut c_void, state, 20, stream).map_err(PyRuntimeError::new_err)?;
+        if host[3] != 0 {
+            break;
+        }
+        chunk = more;
+    }
+    Ok(host[4] as i64)
+}
+
 /// route.Router._costs for a whole batch (kernels.cu own_mark / others / costs): jobs (B, 10) int32 rows (i0, j0, h, w,
 /// net, class, extra, d, m, dv); z (B, Hb, Wb) uint8 zone beside narrow pads (read where m > 0); own footprints as flat cells idx_t (L x H x W) / idx_v (H x W) with the job of each in who_t /
 /// who_v; mt (B, L, Hb, Wb) / mv (B, Hb, Wb) uint8 zeros and o / ov float32 scratch; c / cv the outputs, filled with inf.
@@ -354,6 +395,7 @@ fn pcbroute_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(via, m)?)?;
     m.add_function(wrap_pyfunction!(trace, m)?)?;
     m.add_function(wrap_pyfunction!(relax, m)?)?;
+    m.add_function(wrap_pyfunction!(relax_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(costs, m)?)?;
     m.add_function(wrap_pyfunction!(foot_mark, m)?)?;
     m.add_function(wrap_pyfunction!(foot_count, m)?)?;

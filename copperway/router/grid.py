@@ -693,6 +693,33 @@ def relax(D, step, CVb, max_iter: int, scan: bool = False, tgt=None) -> int:
     return it + 1
 
 
+TILES = os.environ.get("COPPERWAY_TILES", "1") != "0"  # the search in tiles, on an Nvidia card with the compiled core (0: the scans)
+
+
+def _tiles(D, C, CV, tgt, jobs, max_iter: int) -> int | None:
+    """The search in tiles in the Rust core (kernels.cu tile_relax): D (B, L, H, W) in place, until nothing changes. The best target
+    of each job then has its lowest distance. None: not here, use relax."""
+    B, L, H, W = D.shape
+    pc = _core.load() if TILES and D.is_cuda and os.environ.get("COPPERWAY_CORE", "1") != "0" else None
+    if pc is None or not hasattr(pc, "relax_tiles"):
+        return None
+    dev, columns = D.device, B * ((H + 31) // 32) * ((W + 31) // 32)
+    # one transfer for all small tables: the state (5 zeros), the best distances (B), the boxes (B, 6). kernels.cu has the meaning
+    small = np.zeros(5 + 7 * B, np.float32)
+    small[5:5 + B] = INF
+    for b, j in enumerate(jobs):
+        (_, r0, c0), (_, r1, c1) = j["dst"].min(0), j["dst"].max(0)
+        i0, j0 = j["win"][0], j["win"][2]
+        small[5 + B + 6 * b:11 + B + 6 * b] = r0 - i0, r1 - i0, c0 - j0, c1 - j0, 0, bool(j.get("via_end"))
+    small = torch.as_tensor(small, device=dev)
+    bx = small[5 + B:].view(B, 6)
+    bx[:, 4] = C.view(B, -1).amin(1)
+    flags = torch.zeros(columns * (2 * L + 1), dtype=torch.uint8, device=dev)
+    return pc.relax_tiles(D.data_ptr(), C.data_ptr(), CV.data_ptr(), bx.data_ptr(), small[5:].data_ptr(), flags.data_ptr(),
+                          flags[2 * L * columns:].data_ptr(), tgt.data_ptr(), small.data_ptr(), B, L, H, W, tgt.shape[1], 2, 8, 4, max_iter,
+                          torch.cuda.current_stream().cuda_stream)
+
+
 def _late(it: int) -> bool:
     """Past the run's deadline (checked every 8 rounds): stop relaxing; targets not reached yet come back unrouted
     rather than the search overrunning the user's budget (a slow CPU host ran 100 s searches on a 60 s budget)."""
@@ -754,7 +781,9 @@ def search(grid: Grid, jobs: list[dict], cost_t: torch.Tensor, cost_v: torch.Ten
         f = c[:, 0] * Hb * Wb + (c[:, 1] - j["win"][0]) * Wb + c[:, 2] - j["win"][2]
         ti[b, :len(f)], ti[b, len(f):] = f, f[0]
     tgt_idx = torch.as_tensor(ti, device=dev)
-    rounds = relax(D, step, CVb, max_iter, scan, None if settle else tgt_idx)
+    rounds = _tiles(D, C.contiguous(), CV.contiguous(), tgt_idx, jobs, max_iter) if TILES and scan else None
+    if rounds is None:
+        rounds = relax(D, step, CVb, max_iter, scan, None if settle else tgt_idx)
     # a fixed point: the relaxation stopped by itself, not at the round cap or the deadline
     settled = rounds < max_iter and not (DEADLINE is not None and time.monotonic() > DEADLINE)
     STATS["relax_iters"] += rounds
