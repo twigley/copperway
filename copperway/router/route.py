@@ -91,6 +91,17 @@ def free_gpu_cache() -> None:
             pass
 
 
+def card_answers(device) -> bool:
+    """False: the graphics card refuses all work of this process. After an error in a kernel (an index out of bounds, a driver
+    fault), CUDA fails each later call too. A full memory is no such error: a small request still works."""
+    if str(device) == "cpu":
+        return True
+    try:
+        return int(torch.ones(2, device=device).sum().item()) == 2
+    except Exception:  # noqa: BLE001: every error here means the same
+        return False
+
+
 def leave_gpu_room(device) -> None:
     """Keep GPU_ROOM bytes of the card free of torch's cache. Each large search window has its own size, so the cache grew to 14 GB
     on a card of 8 GB, for 3 GB in use (hw-pdnode-600-pro). The driver then has no memory to start a kernel, and CUDA reports a
@@ -227,7 +238,7 @@ class Router:
             import warnings
             warnings.warn(f"{mps_env.VAR} was not set before torch loaded: an op MPS lacks will raise (docs/platforms/APPLE_MPS.md)")
         leave_gpu_room(device)
-        self.b, self.g = b, Grid(b, pitch, device)
+        self.b, self.g, self.guides = b, Grid(b, pitch, device), guides
         self._say_core_missing(device)
         g, r, dev = self.g, b.rules, device
         self.dev = dev
@@ -235,6 +246,7 @@ class Router:
         # too thin. The kept vias count; the routed ones are checked after routing (_neck_repair)
         self.necks, self.neck_ban, self._neck_fixed = None, [], []
         self.oom, self.step_failures = False, []  # the search ran out of graphics memory; late steps that failed
+        self.card_lost = False  # the card stopped working: this router is on the CPU now (_leave_lost_card)
         if (nk := (r.rules_file or {}).get("via_necks")):
             from .necks import ViaNecks
             self.necks = ViaNecks(b.path, nk)
@@ -1572,6 +1584,8 @@ class Router:
                 changed.add(j["net"])
             j.clear()
             j.update(d)
+            if self.card_lost:  # (its caches are on the card)
+                self._drop_caches(j)
         self.jobs[:] = [j for j, _ in jobs]
         self.by_net.clear()
         self.by_net.update({k: list(v) for k, v in by_net.items()})
@@ -1584,10 +1598,43 @@ class Router:
         self._put_back(kept, refresh=False)
         self.step_failures.append({"step": step, "error": why})
         print(f"warning: the step '{step}' failed ({why}). The board keeps the result of the step before it.")
+        if self._leave_lost_card():
+            return
         try:
             self._refresh(set(self.by_net))
         except Exception as e:  # noqa: BLE001: the paths are back; only the occupancy maps are not exact
             print(f"warning: the maps could not be rebuilt ({type(e).__name__}: {e}).")
+
+    @staticmethod
+    def _drop_caches(j) -> None:
+        for x in [x for x in j if x.startswith("_")]:
+            del j[x]
+
+    def _leave_lost_card(self) -> bool:
+        """If the card refuses all work, make the maps again on the CPU, for the connections as they are (their paths are in the
+        main memory). The search ends, as with a full memory, and the board can be written. False: the card works."""
+        if self.card_lost or card_answers(self.dev):
+            return False
+        print("warning: the graphics card stopped working for this run. The search ends here, and the connections that are legal "
+              "stay. The router makes its maps again on the CPU to write the board. This can take some minutes.")
+        fresh = Router(self.b, self.g.pitch, "cpu", self.guides)
+        for x in ("jobs", "by_net", "no_job", "step_failures", "prof", "locked", "pre", "_island_pads", "on_batch", "_first_coupled"):
+            if x in self.__dict__:
+                setattr(fresh, x, getattr(self, x))
+        small = self.small
+        self.__dict__.clear()
+        self.__dict__.update(fresh.__dict__)
+        if self.apart is not None:
+            self.apart.r = self
+        self.card_lost = self.oom = True
+        for j in self.jobs:
+            self._drop_caches(j)
+        if small is not None and any(small_via.is_small(j) for j in self.jobs):
+            self.small = small_via.SmallVias(self, small.sizes)
+            self.small.start(self, lambda: False)  # (it counts the footprints too)
+        else:
+            self._refresh(set(self.by_net))
+        return True
 
     def _pairs_first(self, t0: float, budget_s: float) -> None:
         """Differential pairs on the empty board, side by side (_couple), then held while everything else routes
@@ -1601,11 +1648,12 @@ class Router:
             self._refresh({j["net"]})
         self._first_coupled = 0
         if not stop.requested():
-            first = self._keep()
+            first, full = self._keep(), self.oom
             try:
                 self._first_coupled = self._couple(t0, budget_s)
             except Exception as e:  # noqa: BLE001: the pairs on the empty board are an extra: the search goes on without
                 self._back_to(first, "coupling the pairs on the empty board", f"{type(e).__name__}: {e}")
+                self.oom = full  # (without the card, the search goes on with the CPU: nothing is routed yet)
         self.locked = {id(j) for j in jobs if j["path"] is not None}
         # guides: these nets next, in their order, each on the board as it stands; a held net (lock_on_success) is
         # held like the pairs once every connection of it has a path
@@ -3643,7 +3691,14 @@ def _route_board(a, dst: Path, progress) -> dict:
     if stop.requested() and rep["connections"] and rep["unrouted"] == rep["connections"]:
         raise stop.Stopped  # not one connection has a path: the board would be the input
     search_end = time.monotonic()
-    segs, vias = r.items()
+    try:
+        segs, vias = r.items()
+    except Exception as e:  # noqa: BLE001: the paths are in the main memory: a lost card must not lose the board
+        if not r._leave_lost_card():
+            raise
+        r.step_failures.append({"step": "writing the board", "error": f"{type(e).__name__}: {e}"})
+        rep["step_failures"] = r.step_failures
+        segs, vias = r.items()
     kept = stitching_that_fits(b.kept_vias, segs, vias, b.rules, r.g)
     rep["teardrops"] = write(a.board, dst, segs, vias, b.rules, kept, b.kept)
     rep["stitching_vias"] = _stitch_counts(b.kept_vias, kept)
@@ -3669,6 +3724,7 @@ def _route_board(a, dst: Path, progress) -> dict:
     try:
         rep["open_reasons"] = why.explain(r, a.budget)
     except Exception as e:  # noqa: BLE001: a diagnostic must not fail the route
+        r._leave_lost_card()  # (the measurements after this need the maps too)
         rep["open_reasons"] = {"error": f"{type(e).__name__}: {e}"}
         print(f"warning: the reasons for the open connections are not available: {e}")
     verify_start = time.monotonic()
