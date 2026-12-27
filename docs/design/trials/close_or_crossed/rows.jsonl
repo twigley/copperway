@@ -1,0 +1,248 @@
+{"board": "moteus-r5", "net": "/Current Sense/FCUR2", "piece": 1, "class": "squeezed"}
+{"board": "moteus-r5", "net": "/Current Sense/FCUR3", "piece": 1, "class": "quarter"}
+{"board": "moteus-r5", "net": "/Gate Driver/DRV8323_CS", "piece": 1, "class": "half"}
+{"board": "moteus-r5", "net": "/Gate Driver/DRV8323_MOSI", "piece": 1, "class": "quarter"}
+{"board": "moteus-r5", "net": "/Gate Driver/DRV8323_SCLK", "piece": 1, "class": "half"}
+{"board": "moteus-r5", "net": "/Gate Driver/MOTOR3", "piece": 1, "class": "half"}
+{"board": "moteus-r5", "net": "/Gate Driver/MOTOR_ENABLE", "piece": 1, "class": "half"}
+{"board": "moteus-r5", "net": "/H Bridge A/SXX_N", "piece": 1, "class": "now"}
+{"board": "moteus-r5", "net": "/H Bridge A/SXX_P", "piece": 1, "class": "squeezed"}
+{"board": "moteus-r5", "net": "/H Bridge B/SXX_N", "piece": 1, "class": "fixed"}
+{"board": "moteus-r5", "net": "/H Bridge B/SXX_P", "piece": 1, "class": "fixed"}
+{"board": "moteus-r5", "net": "/H Bridge C/SXX_N", "piece": 1, "class": "fixed"}
+{"board": "moteus-r5", "net": "/H Bridge C/SXX_P", "piece": 1, "class": "fixed"}
+{"board": "moteus-r5", "net": "/aux1/AUX1_A", "piece": 1, "class": "half"}
+{"board": "moteus-r5", "net": "/aux1/AUX1_C", "piece": 1, "class": "half"}
+{"board": "moteus-r5", "net": "/aux2/AUX2_B", "piece": 1, "class": "squeezed"}
+{"board": "moteus-r5", "net": "/aux2/AUX2_C", "piece": 1, "class": "crossed"}
+{"board": "moteus-r5", "net": "/aux2/AUX2_C", "piece": 2, "class": "half"}
+{"board": "moteus-r5", "net": "/stm32g4/NRST", "piece": 1, "class": "squeezed"}
+{"board": "moteus-r5", "net": "GND", "piece": 1, "class": "now"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/A0", "piece": 1, "class": "now"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/A0", "piece": 2, "class": "now"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/A1", "piece": 1, "class": "half"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/A17", "piece": 1, "class": "now"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD10", "piece": 1, "class": "now"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD3", "piece": 1, "class": "quarter"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD4", "piece": 1, "class": "quarter"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD5", "piece": 1, "class": "quarter"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD5", "piece": 2, "class": "quarter"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD6", "piece": 1, "class": "quarter"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD8", "piece": 1, "class": "quarter"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD8", "piece": 2, "class": "now"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/AD9", "piece": 1, "class": "now"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/ALE_L", "piece": 1, "class": "quarter"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/INT1", "piece": 1, "class": "half"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/Video_Sync", "piece": 1, "class": "quarter"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/{slash}COLD_RESET", "piece": 1, "class": "half"}
+{"board": "fcd-0003-1s-xplorer64", "net": "/{slash}read_bottom", "piece": 1, "class": "now"}
+{"board": "zynq-som-pinguz", "net": "+1V35", "piece": 1, "class": "half"}
+{"board": "zynq-som-pinguz", "net": "/Zynq B500-B501/PS_CLK_33MHz_T", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_A6", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_BA1", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_DQ12", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_DQ4", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_DQ6", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_DQ7", "piece": 1, "class": "quarter"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_DQ8", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_ODT", "piece": 1, "class": "half"}
+{"board": "zynq-som-pinguz", "net": "/Zynq_B502_DDR/DDR_~{RAS}", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "ETH_PHY_MDC", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "ETH_PHY_MDI1_P", "piece": 1, "class": "half"}
+{"board": "zynq-som-pinguz", "net": "ETH_PHY_RXD2", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "ETH_PHY_RXD2", "piece": 2, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "ETH_PHY_TXC", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "ETH_PHY_TXCTL", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "GND", "piece": 1, "class": "half"}
+{"board": "zynq-som-pinguz", "net": "GND", "piece": 2, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "GND", "piece": 3, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_25_13", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L10_P_34", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L11_SRCC_N_34", "piece": 1, "class": "margin"}
+{"board": "zynq-som-pinguz", "net": "IO_L12_MRCC_N_13", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L13_MRCC_P_13", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L14_SRCC_P_35", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L19_N_VREF_35", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L19_P_35", "piece": 1, "class": "crossed"}
+{"board": "zynq-som-pinguz", "net": "IO_L1_P_35", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L20_N_33", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L20_P_33", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L3_N_13", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L4_N_35", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L5P_13", "piece": 1, "class": "half"}
+{"board": "zynq-som-pinguz", "net": "IO_L6_P_13", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "IO_L9_DQS_N_34", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "SDIO_CLK", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "USB_ULPI_DATA6", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "USB_ULPI_NXT", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "ZYNQ_PS_MIO0", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "ZYNQ_PS_MIO11", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "ZYNQ_TDI", "piece": 1, "class": "half"}
+{"board": "zynq-som-pinguz", "net": "ZYNQ_TDO", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "eMMC_D3", "piece": 1, "class": "squeezed"}
+{"board": "zynq-som-pinguz", "net": "eMMC_D3", "piece": 2, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "+1V1", "piece": 1, "class": "now"}
+{"board": "ottercast-audio-v2", "net": "+1V1", "piece": 2, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "+3.0VA", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "+3.0VA", "piece": 2, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "+3.0VA", "piece": 3, "class": "now"}
+{"board": "ottercast-audio-v2", "net": "+3.3V_RTC", "piece": 1, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "+3V3", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "+3V3", "piece": 2, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "+3V3", "piece": 3, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "BT_PCM_DIN", "piece": 1, "class": "quarter"}
+{"board": "ottercast-audio-v2", "net": "BT_WAKE_AP", "piece": 1, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "EPHY_LINK_LED", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "EPHY_SPD_LED", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "IPS", "piece": 1, "class": "now"}
+{"board": "ottercast-audio-v2", "net": "Net-(C102-Pad2)", "piece": 1, "class": "quarter"}
+{"board": "ottercast-audio-v2", "net": "Net-(C3-Pad1)", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "Net-(C46-Pad1)", "piece": 1, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "Net-(C46-Pad1)", "piece": 2, "class": "now"}
+{"board": "ottercast-audio-v2", "net": "Net-(C82-Pad1)", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "Net-(C85-Pad1)", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "Net-(C93-Pad1)", "piece": 1, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "Net-(R34-Pad1)", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "Net-(R82-Pad1)", "piece": 1, "class": "fixed"}
+{"board": "ottercast-audio-v2", "net": "Net-(R89-Pad2)", "piece": 1, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "SDC0_CMD", "piece": 1, "class": "half"}
+{"board": "ottercast-audio-v2", "net": "UART1_TX", "piece": 1, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "USB_ID", "piece": 1, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "WL_SDIO_CMD", "piece": 1, "class": "squeezed"}
+{"board": "ottercast-audio-v2", "net": "WL_SDIO_D3", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "+3.3VA", "piece": 1, "class": "now"}
+{"board": "twistedfields-rp2040-base", "net": "+3.3VA", "piece": 2, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "/ADC_AUX2", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "/ADC_CLK", "piece": 1, "class": "quarter"}
+{"board": "twistedfields-rp2040-base", "net": "/ADC_CS1", "piece": 1, "class": "quarter"}
+{"board": "twistedfields-rp2040-base", "net": "/AUX3_RX", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "/SWCLK", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "/SWD", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "/SWD_2", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "/SWD_2", "piece": 2, "class": "quarter"}
+{"board": "twistedfields-rp2040-base", "net": "/TH_MOTOR1", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "/TH_MOTOR2", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "/TH_MOTOR2", "piece": 2, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "M1A_SENSE", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "M1C_PWM_H", "piece": 1, "class": "squeezed"}
+{"board": "twistedfields-rp2040-base", "net": "Net-(U19-XOUT)", "piece": 1, "class": "half"}
+{"board": "twistedfields-rp2040-base", "net": "VMOT", "piece": 1, "class": "now"}
+{"board": "machdyne-kolsch", "net": "/DRAM_RAS", "piece": 1, "class": "squeezed"}
+{"board": "machdyne-kolsch", "net": "/PWR2V5", "piece": 1, "class": "quarter"}
+{"board": "machdyne-kolsch", "net": "/RSPI_SS", "piece": 1, "class": "fixed"}
+{"board": "machdyne-kolsch", "net": "GND", "piece": 1, "class": "quarter"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_A12", "piece": 1, "class": "quarter"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_A4", "piece": 1, "class": "squeezed"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_A5", "piece": 1, "class": "quarter"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_BA2", "piece": 1, "class": "squeezed"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_CAS#", "piece": 1, "class": "half"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_DQ0", "piece": 1, "class": "half"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_DQ1", "piece": 1, "class": "squeezed"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_DQ14", "piece": 1, "class": "half"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_DQ15", "piece": 1, "class": "half"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_DQ7", "piece": 1, "class": "squeezed"}
+{"board": "machdyne-sechzig-mx2", "net": "/DRAM_WE#", "piece": 1, "class": "squeezed"}
+{"board": "machdyne-sechzig-mx2", "net": "GND", "piece": 1, "class": "half"}
+{"board": "pocketmage-v36-keyboard", "net": "+3.3V", "piece": 1, "class": "now"}
+{"board": "pocketmage-v36-keyboard", "net": "+3.3V", "piece": 2, "class": "now"}
+{"board": "pocketmage-v36-keyboard", "net": "BAT+", "piece": 1, "class": "now"}
+{"board": "pocketmage-v36-keyboard", "net": "ESP_D-", "piece": 1, "class": "squeezed"}
+{"board": "pocketmage-v36-keyboard", "net": "GND", "piece": 1, "class": "now"}
+{"board": "pocketmage-v36-keyboard", "net": "I2C_SCL", "piece": 1, "class": "now"}
+{"board": "pocketmage-v36-keyboard", "net": "I2C_SCL", "piece": 2, "class": "fixed"}
+{"board": "pocketmage-v36-keyboard", "net": "IC_D+", "piece": 1, "class": "fixed"}
+{"board": "pocketmage-v36-keyboard", "net": "IC_D-", "piece": 1, "class": "fixed"}
+{"board": "pocketmage-v36-keyboard", "net": "Net-(J1-CC1)", "piece": 1, "class": "fixed"}
+{"board": "pocketmage-v36-keyboard", "net": "Net-(RN4-R1.1)", "piece": 1, "class": "squeezed"}
+{"board": "pocketmage-v36-keyboard", "net": "Net-(U9-NTC1)", "piece": 1, "class": "squeezed"}
+{"board": "pocketmage-v36-keyboard", "net": "PWR_SAVE", "piece": 1, "class": "crossed"}
+{"board": "glasgow-revc3", "net": "+1V2", "piece": 1, "class": "now"}
+{"board": "glasgow-revc3", "net": "+1V2", "piece": 2, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "+1V2", "piece": 3, "class": "now"}
+{"board": "glasgow-revc3", "net": "+3V3", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/CLKREF", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/D0", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/D2", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/D3", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/D5", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/D7", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/FLAGB", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/FLAGC", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/FPGA_DONE", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/GNDPLL1", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/DA1", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/DA2", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/DA4", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/DA6", "piece": 1, "class": "half"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/DB0", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/DB2", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/IO_Buffer_A/X5", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/IO_Buffer_B/Y0", "piece": 1, "class": "half"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/U1", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/U2", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/U5", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/VIO_AUX", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/VIO_AUX", "piece": 2, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/VIO_AUX", "piece": 3, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/Z1_N", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/Z1_P", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/Z4_N", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/Z5_N", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/IO_Banks/Z7_P", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/RD", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/SCL", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/SDA", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "/SDA", "piece": 2, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/VCCPLL0", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/VCCPLL1", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/WR", "piece": 1, "class": "fixed"}
+{"board": "glasgow-revc3", "net": "/~{FPGA_RESET}", "piece": 1, "class": "squeezed"}
+{"board": "glasgow-revc3", "net": "GND", "piece": 1, "class": "now"}
+{"board": "glasgow-revc3", "net": "Net-(R10-Pad1)", "piece": 1, "class": "squeezed"}
+{"board": "cm4-baseboard", "net": "/CSI/CSI0.CLK_N", "piece": 1, "class": "half"}
+{"board": "cm4-baseboard", "net": "/CSI/CSI0.CLK_P", "piece": 1, "class": "half"}
+{"board": "cm4-baseboard", "net": "/CSI/CSI0.D0_N", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/CSI/CSI0.D0_P", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/CSI/CSI0.D1_N", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/CSI/CSI0.D1_P", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/Compute module/DSI.D2_N", "piece": 1, "class": "squeezed"}
+{"board": "cm4-baseboard", "net": "/Compute module/ETHERNET.D0_N", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/ETHERNET.D0_P", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/ETHERNET.D1_N", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/ETHERNET.D1_P", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/ETHERNET.D2_P", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.10", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.11", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.14{slash}RXD0", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.15{slash}TXD0", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.2", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.22", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.5{slash}RXD3", "piece": 1, "class": "squeezed"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.5{slash}RXD3", "piece": 2, "class": "half"}
+{"board": "cm4-baseboard", "net": "/Compute module/GPIO.7", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/Compute module/HDMI.CLK_N", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/HDMI.CLK_P", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/HDMI.D0_N", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/Compute module/NVMe.CLK_N", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/Compute module/NVMe.RX0_N", "piece": 1, "class": "half"}
+{"board": "cm4-baseboard", "net": "/Compute module/NVMe.RX1_N", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/NVMe.RX1_P", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/Pf_5V.SDA", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "/Compute module/R1_P", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/Compute module/R2_N", "piece": 1, "class": "half"}
+{"board": "cm4-baseboard", "net": "/Compute module/R2_P", "piece": 1, "class": "half"}
+{"board": "cm4-baseboard", "net": "/Compute module/R3_N", "piece": 1, "class": "squeezed"}
+{"board": "cm4-baseboard", "net": "/Compute module/UART.2.TX", "piece": 1, "class": "squeezed"}
+{"board": "cm4-baseboard", "net": "/Compute module/UART.3.TX", "piece": 1, "class": "half"}
+{"board": "cm4-baseboard", "net": "/Compute module/USB.OTGID", "piece": 1, "class": "now"}
+{"board": "cm4-baseboard", "net": "/USB/USBD_CC2", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "GND", "piece": 1, "class": "quarter"}
+{"board": "cm4-baseboard", "net": "GND", "piece": 2, "class": "half"}
+{"board": "cm4-baseboard", "net": "GND", "piece": 3, "class": "now"}
+{"board": "cm4-baseboard", "net": "GND", "piece": 4, "class": "half"}
+{"board": "cm4-baseboard", "net": "GND", "piece": 5, "class": "now"}
+{"board": "cm4-baseboard", "net": "GND", "piece": 6, "class": "now"}
+{"board": "cm4-baseboard", "net": "GND", "piece": 7, "class": "now"}
+{"board": "cm4-baseboard", "net": "GND", "piece": 8, "class": "now"}
+{"board": "cm4-baseboard", "net": "Net-(U801-ANT1)", "piece": 1, "class": "squeezed"}
+{"board": "cm4-baseboard", "net": "Net-(U801-TVDD_IN)", "piece": 1, "class": "half"}
