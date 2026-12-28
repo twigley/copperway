@@ -49,6 +49,7 @@ from ..io.outputs import COMPANIONS, check_destination, publish
 from ..io.outputs import refuse_overwrite
 from ..place.footprints import _arc
 from ..constraints import rules_file
+from ..device import is_hip
 from ..verify import drc_kicad
 from .apart import Apart
 from . import board as bmod
@@ -959,7 +960,7 @@ class Router:
 
     def _foot_core(self):
         """The compiled core, where it can make footprints (Nvidia), else None. COPPERWAY_FOOT=0 turns it off."""
-        if not str(self.dev).startswith("cuda") or not FOOT_CORE:
+        if not str(self.dev).startswith("cuda") or not FOOT_CORE or is_hip():  # (AMD: the core has no such kernels)
             return None
         pc = _core.load()
         if pc is None or not hasattr(pc, "foot_mark"):

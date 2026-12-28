@@ -186,7 +186,7 @@ for n in ("nvrtc-builtins64_*.dll", "nvrtc64_*_0.dll"):
 import pcbroute_core, re
 p = pcbroute_core.compile_cuda("sm_86")
 print(p.count(".entry"), len(re.findall(r"\\bfma\\.|\\bmad\\.\\w+\\.f32", p)), ".target sm_86" in p)""")
-    assert r.stdout.split() == ["16", "0", "True"], r.stdout + r.stderr
+    assert r.stdout.split() == ["20", "0", "True"], r.stdout + r.stderr
 
 
 @card

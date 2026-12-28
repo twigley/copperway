@@ -100,6 +100,13 @@ static void fiber_go(Fibers &f, int t) { swapcontext(&f.main, &f.ctx[t]); }
 static void __syncthreads() { barrier(); }
 static int __syncthreads_or(int v) { fib->red |= v != 0; barrier(); return fib->red_out; }
 
+#ifdef MOCK_CUDA  // (footprints: Nvidia only)
+static inline unsigned atomicOr(unsigned *p, unsigned v) { return std::atomic_ref<unsigned>(*p).fetch_or(v, std::memory_order_relaxed); }
+static inline int atomicAdd(int *p, int v) { return std::atomic_ref<int>(*p).fetch_add(v, std::memory_order_relaxed); }
+#else  // the kernels as an AMD card gets them: hip_prelude.h defines this too
+#define AFTER_LOADS(w, a, c, d)
+#endif
+
 #include KERNELS
 
 // ---- launching
@@ -110,7 +117,11 @@ struct Kernel { void (*run)(void **); bool barriers; };
 static const std::map<std::string, Kernel> TABLE = {
     K(scan_p0, true), K(scan_m0, true), K(scan_pp, true), K(scan_pm, true), K(scan_mp, true), K(scan_mm, true), K(via, false),
     K(transpose, true), K(targets, false), K(round_begin, false), K(round_end, false), K(trace, false), K(own_mark, false),
-    K(others, false), K(costs_i16, false), K(costs_i32, false)};
+    K(others, false), K(costs_i16, false), K(costs_i32, false),
+#ifdef MOCK_CUDA
+    K(foot_mark_i16, false), K(foot_mark_i32, false), K(foot_count, false), K(foot_clear, false),
+#endif
+};
 
 static void one_block(const Kernel &k, void **args, Dim bi, Dim bd, bool backwards) {
     blockIdx = bi;
