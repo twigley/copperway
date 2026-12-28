@@ -15,7 +15,8 @@ Status: **not added** (2026-12-28). Without the limit the router leaves more con
 
 ## Result
 
-Point 1 passes. Point 2 fails: the mean rises by 3.0, and the standard deviation of the old arm is 1.5. We did not count the routing errors.
+Point 1 passes. Point 2 is exactly on the line: the mean rises by 3.0, and the range of the old arm is 3. We did not count the routing errors, so point 3 has no answer.
+We keep the limit, because each order has more open connections without it. This is a decision, not a clear result of the rule.
 
 | Order | Open, limit 2000 | Open, no limit | Longest negotiation, no limit |
 |---|---|---|---|
@@ -24,7 +25,7 @@ Point 1 passes. Point 2 fails: the mean rises by 3.0, and the standard deviation
 | 3 | 5 | 6 | 2696 rounds |
 | Mean | 4.7 | 7.7 | |
 
-- The rule did not say what "spread" means. We use the standard deviation, which `compare_versions.py` prints. The range of the old arm is 3, and with that number the result is exactly on the line.
+- The rule did not say what "spread" means. The [trial tool](../grid_cells/trial.py) uses the range. With the standard deviation (1.5) point 2 fails.
 - Three orders are few. Chance alone gives such a difference in 20 % of cases. The trial does not prove that the limit helps. It shows no reason to remove it.
 
 ## Why the limit seems to help

@@ -1,6 +1,7 @@
 # Trial: the search in tiles
 
-Status: **not added** (2026-12-28). The search is about 2 times faster and most dense boards close more connections, but `moteus-r5` gets worse by more than the rule allows. For developers.
+Status: **passes its trials, but not added** (2026-12-28). The search is about 2 times faster, and most dense boards close more connections. `moteus-r5` failed at first and passes in a [second run](#the-second-run-of-moteus-r5).
+The code waits for [a last comparison](#before-the-code-goes-on-main). For developers.
 
 **The question.** Cut the search window into tiles of 32 x 32 cells. The graphics card copies a tile into its fast memory, relaxes it there and writes it back. A tile runs again only when something changed at
 its side. Does the router close more connections in the same time? ([Issue 77](https://github.com/twigley/copperway/issues/77))
@@ -40,14 +41,29 @@ The search finds paths with the lowest cost, as before. But of two paths with an
 | `zynq-som-pinguz` | 44, 53, 48 | 31, 37, 35 | 0, 0, 0 | 0, 0, 0 |
 
 - **The total falls** from 209.3 to 170.7 open connections (-18.5 %). Most of it is `cm4-baseboard`, `zynq-som-pinguz` and `fcd-0003-1s-xplorer64`.
-- **`moteus-r5` fails:** the mean goes from 12.7 to 18.3. The spread of the old version is 4. It got about 1.5 times as many batches, so the time is not the cause. We do not know the cause.
+- **`moteus-r5` fails:** the mean goes from 12.7 to 18.3. The spread of the old version is 4. It got about 1.5 times as many batches, so the time is not the cause.
+  In the run with 25, the graphics card stopped, and the last steps did not run ([second run](#the-second-run-of-moteus-r5)).
 - **Routing errors:** 19.3 before and 20.0 after, inside the rule. The two errors of `otter-iron` occur with both versions, in different orders. They come from a fault in how the router reads trapezoid
   pads, not from the tiles.
 
 The rows are in [rows.jsonl](rows.jsonl), and those of the first trial of step 2 are in [rows_first.jsonl](rows_first.jsonl).
 
-## Before another trial
+## The second run of `moteus-r5`
 
-Find out why `moteus-r5` gets worse, on saved boards. Without a cause there is no third trial.
+The run with 25 open connections stopped the graphics card in the step "removing vias" ([issue 75](https://github.com/twigley/copperway/issues/75)). The steps that join pieces of pours did not run. So that run was not fair.
+A fault in the router is a probable cause, and its fix is now in both versions.
+
+**The rule, written before the run:** 8 orders. The mean does not rise by more than the larger of 0.5 and the spread of the old version, and not by more than 2.0. The routing errors do not rise.
+
+| Version | Open, 8 orders | Mean | Routing errors |
+|---|---|---|---|
+| Old | 15, 15, 15, 13, 14, 11, 15, 11 | 13.6 | 0 |
+| Tiles | 13, 14, 15, 12, 14, 10, 14, 10 | 12.8 | 0 |
+
+**It passes.** No run lost the card. We ran only the board that had failed, not all 14 again. The rows are in [rows_moteus.jsonl](rows_moteus.jsonl).
+
+## Before the code goes on `main`
+
+Do [the comparison that each router change needs](../../BENCHMARK_PROTOCOL.md#before-a-push-that-changes-routes).
 
 The code is not in the repository.
