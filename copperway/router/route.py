@@ -2629,13 +2629,15 @@ class Router:
                 rest = reach(j["att"][1])
                 i0, i1, j0, j1 = j["win"]
 
+                def inside(c):  # the cells in the window
+                    return c[(c[:, 1] >= i0) & (c[:, 1] < i1) & (c[:, 2] >= j0) & (c[:, 2] < j1)]
+
                 def copper(nodes):  # cells in the window, and which node each belongs to
                     cs, who = [], {}
                     # a fixed order (a set of ids would change from run to run): the first node owns a shared cell
                     for kind, x in sorted((n for n in nodes if n[0] != "grp"),
                                           key=lambda n: (n[0], n[1] if n[0] == "pad" else rank[n[1]])):
-                        c = self.g.pad_cells[x] if kind == "pad" else byid[x]["path"]
-                        c = c[(c[:, 1] >= i0) & (c[:, 1] < i1) & (c[:, 2] >= j0) & (c[:, 2] < j1)]
+                        c = inside(self.g.pad_cells[x] if kind == "pad" else byid[x]["path"])
                         cs.append(c)
                         for cell in map(tuple, c.tolist()):
                             who.setdefault(cell, (kind, x))
@@ -2655,7 +2657,8 @@ class Router:
                     j["att"] = (a_who[tuple(p[0].tolist())], b_who[tuple(p[-1].tolist())])
                     # a later pass may route j again. It must end where it ends now: the other copper of its side can move
                     # away, and a path from there would hang on nothing
-                    j["src"], j["dst"] = (self.g.pad_cells[x] if kind == "pad" else end for (kind, x), end in zip(j["att"], (p[:1], p[-1:])))
+                    # (of a pad, only the cells in the window: one outside it has no place in the maps of the next search)
+                    j["src"], j["dst"] = (inside(self.g.pad_cells[x]) if kind == "pad" else end for (kind, x), end in zip(j["att"], (p[:1], p[-1:])))
                 else:
                     j.update(old)
                 self._refresh({k})

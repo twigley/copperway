@@ -4,6 +4,7 @@ import time
 import numpy as np
 
 from copperway.router import small_via
+from copperway.router.board import load as _load_board
 from copperway.router.route import Router
 from tests.test_net_copper import CROWD, _open_pieces, _pads
 from tests.test_small_boards import _load
@@ -23,6 +24,34 @@ def test_a_connection_keeps_only_ends_that_stay(tmp_path):
         net = r.b.nets[j["net"]]
         there = _cells(r, net).union(*(map(tuple, o["path"].tolist()) for o in r.by_net[j["net"]] if o is not j))
         assert {tuple(c) for c in np.concatenate([j["src"], j["dst"]]).tolist()} <= there
+
+
+def test_a_new_end_on_a_long_pad_stays_in_the_window(tmp_path):
+    # _improve can move an end to another pad of the net. It kept all cells of that pad, also those outside the window of the
+    # search: the next search of the connection had an index past its maps, and the graphics card stopped (issue 75)
+    pad = lambda ref, x, h: (f'(footprint "R" (layer "F.Cu") (at {x} 15) (property "Reference" "{ref}") '  # noqa: E731
+                             f'(pad "1" smd rect (at 0 0) (size 1 {h}) (layers "F.Cu") (net 1 "A")))')
+    edge = " ".join(f'(gr_line (start {a}) (end {b}) (layer "Edge.Cuts"))'
+                    for a, b in [("0 0", "20 0"), ("20 0", "20 30"), ("20 30", "0 30"), ("0 30", "0 0")])
+    board = tmp_path / "long.kicad_pcb"
+    board.write_text('(kicad_pcb (version 20241229) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net 0 "") (net 1 "A") '
+                     f'{pad("A1", 5, 1)} {pad("A2", 15, 1)} {pad("A3", 10, 28)} {edge})')
+    r = Router(_load_board(board), 0.1, "cpu")
+    q, k = {p.ref: n for n, p in enumerate(r.b.pads)}, r.g.net_id["A"]
+    j, two = r._pair(k, q["A1"], q["A2"]), r._pair(k, q["A2"], q["A3"])
+    for o in (j, two):
+        o["path"] = None
+    r.jobs, r.by_net[k] = [j, two], [j, two]
+    r.route_batch(r.jobs, 1.0, hard=True)
+    r._refresh({k})
+    long = r.g.pad_cells[q["A3"]]
+    assert long[:, 1].min() < j["win"][0] and long[:, 1].max() >= j["win"][1]  # (the pad goes past the window at both ends)
+    assert r._improve(time.monotonic(), 60) >= 1 and ("pad", q["A3"]) in j["att"]
+    i0, i1, j0, j1 = j["win"]
+    for c in (j["src"], j["dst"]):
+        assert len(c) and (c[:, 1] >= i0).all() and (c[:, 1] < i1).all() and (c[:, 2] >= j0).all() and (c[:, 2] < j1).all()
+    r.route_batch([j], 1.0, hard=True)
+    assert j["path"] is not None and {tuple(j["path"][0]), tuple(j["path"][-1])} <= _cells(r, "A")
 
 
 def _hanger(tmp_path):
