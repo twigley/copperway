@@ -4,9 +4,7 @@
 
 #define INF __int_as_float(0x7f800000)
 #define SQRT2 1.4142135623730951f
-#ifndef AFTER_LOADS  // the AMD back end defines one. Nvidia needs none
-#define AFTER_LOADS(w, a, c, d)
-#endif
+#define AHEAD 16  // Nvidia: cells of its lane that a thread loads at the same time (see scan_dir)
 
 // Moves (DY, DX) with DY = +-1: one thread per lane (a column, DX = 0, or a diagonal), walking row by row.
 // Wt: the cost of entering each cell; a diagonal step costs sqrt 2 times that, and only if both cells beside
@@ -35,6 +33,7 @@ __device__ __forceinline__ void scan_dir(float *D, const float *Wt, int *flag, i
     const bool in = lane < NL;
     float prev = INF;
     int chg = 0;
+#ifdef AFTER_LOADS  // AMD: one cell at a time. Nobody has timed the other loop on an AMD card
     for (int t = t0; t < t1; ++t, i += DY, col += DX) {
         const bool ok = in && col >= 0 && col < W;
         const int off = i * W + col;
@@ -57,6 +56,38 @@ __device__ __forceinline__ void scan_dir(float *D, const float *Wt, int *flag, i
         }
         prev = d;
     }
+#else
+    // Each distance needs the one before it, but the loads do not: only this lane writes its cells in this scan, and the costs stay the
+    // same. So load AHEAD cells at once, then walk them in order. One cell at a time, a thread waits for the memory at each step.
+    for (int t = t0; t < t1; t += AHEAD) {
+        int at[AHEAD];
+        float w[AHEAD], a[AHEAD], c[AHEAD], d0[AHEAD];
+#pragma unroll
+        for (int k = 0; k < AHEAD; ++k) {
+            const int y = i + k * DY, x = col + k * DX, off = y * W + x;
+            const bool ok = in && t + k < t1 && x >= 0 && x < W;
+            at[k] = ok ? off : -1;
+            w[k] = ok ? Wp[off] : INF;
+            d0[k] = ok ? Dp[off] : INF;
+            if (DX != 0) {  // the cells beside the diagonal step: (y - DY, x) and (y, x - DX)
+                a[k] = ok && y - DY >= 0 && y - DY < H ? Wp[off - DY * W] : INF;
+                c[k] = ok && x - DX >= 0 && x - DX < W ? Wp[off - DX] : INF;
+            }
+        }
+#pragma unroll
+        for (int k = 0; k < AHEAD; ++k) {
+            float step = w[k];
+            if (DX != 0) step = (a[k] < INF && c[k] < INF) ? __fmul_rn(step, SQRT2) : INF;
+            prev = fminf(d0[k], __fadd_rn(prev, step));
+            if (at[k] >= 0 && prev < d0[k]) {  // (most cells settle after a few rounds: no write)
+                Dp[at[k]] = prev;
+                chg = 1;
+            }
+        }
+        i += AHEAD * DY;
+        col += AHEAD * DX;
+    }
+#endif
     if (__syncthreads_or(chg) && threadIdx.x == 0) atomicMax(flag, 1);
 }
 
