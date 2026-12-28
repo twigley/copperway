@@ -91,3 +91,40 @@ def test_rust_costs_match_torch(monkeypatch, tmp_path, hard, classes):
         monkeypatch.setenv("COPPERWAY_CORE", "1")
         Cb, CVb = r._costs(batch, 3.7, hard)
         assert torch.equal(Ca, Cb) and torch.equal(CVa, CVb)
+
+
+@pytest.mark.skipif(not hasattr(pc, "foot_mark"), reason="needs a pcbroute_core with foot_mark")
+def test_core_footprints_match_torch(monkeypatch):
+    """The footprints and the counts of the core are those of the torch code: a real board, some rounds in."""
+    from pathlib import Path
+
+    from copperway.router import board as bmod
+    from copperway.router import route
+    b = bmod.load(Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb")
+    r = route.Router(b, 0.1, "cuda")
+    calls = []
+    marked = route.Router._foot_marked
+    monkeypatch.setattr(route.Router, "_foot_marked", lambda self, j: calls.append(marked(self, j)) or calls[-1])
+    r.run(iters=3, budget_s=120, log=lambda *_: None)
+    assert any(c is not None for c in calls), "the core made no footprint"
+    jobs = [j for j in r.jobs if j["path"] is not None]
+    assert any(r.extra[j["net"]] for j in jobs), "the fixture should exercise a wider net"
+    kept = r.occ_t.clone(), r.occ_v.clone()
+
+    def fresh(on):  # all footprints and counts from the paths alone
+        monkeypatch.setattr(route, "FOOT_CORE", on)
+        r.foot = {}
+        r.occ_t, r.occ_v = torch.zeros_like(r.occ_t), torch.zeros_like(r.occ_v)
+        feet = []
+        for j in jobs:
+            j.pop("_foot", None)
+            feet.append([x.sort().values for x in r._job_foot(j)])
+        r._refresh_nets(sorted({j["net"] for j in jobs}))
+        return feet, r.occ_t, r.occ_v
+
+    old, new = fresh(False), fresh(True)
+    for a, c in zip(old[0], new[0]):
+        assert all(torch.equal(x, y) for x, y in zip(a, c))
+    assert torch.equal(old[1], new[1]) and torch.equal(old[2], new[2])
+    assert torch.equal(kept[0], new[1]) and torch.equal(kept[1], new[2])  # (and the run kept its counts right)
+    assert int(r._bits.abs().max()) == 0

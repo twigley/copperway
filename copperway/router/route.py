@@ -130,6 +130,7 @@ UNVIA = float(os.environ.get("COPPERWAY_UNVIA", "3"))  # via cost x this in the 
 UNVIA_MOVE = 2  # the via clean-up pass moves at most this many connections out of a hop's way
 TIE_FINAL = 1e-5  # grid.TIE in the straightening pass (float sums of equal paths differ by order: relative)
 NUDGE_MAX = 8  # a stalled negotiation with at most this many conflicts left gets one more window, tie-break on
+FOOT_CORE = os.environ.get("COPPERWAY_FOOT", "1") != "0"  # footprints in the compiled core (_foot_core)
 TRACE = None  # optional callable(stage, router): per-round snapshots for the demo animation (docs/demo)
 RIP_LIMIT = 3  # legalisation: how often one connection may be ripped for another
 ROUND_CUT = 0.9  # share of the budget after which a negotiation round stops between two batches (it ends at 0.8 between rounds)
@@ -377,6 +378,7 @@ class Router:
         self.occ_v = torch.zeros((H * W,), device=dev)
         self.occ_up = (torch.zeros_like(self.occ_t), torch.zeros_like(self.occ_v)) if any(self.low) and not all(self.low) else None
         self.foot: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        self._bits, self._heads = None, {}  # (_foot_core, _foot_marked)
         self.apart = Apart(self) if r.apart else None
         self.prof = {"costs_s": 0.0, "search_s": 0.0, "foot_s": 0.0, "blocked_skips": 0}
         # guides (router/guides.py): nets routed first, nets held once routed, and where a net's tracks and vias
@@ -908,8 +910,10 @@ class Router:
         fs = [self._job_foot(j) for j in self.by_net.get(k, []) if j["path"] is not None]
         if not fs:
             return None
-        if len(fs) == 1:  # (already unique and sorted)
+        if len(fs) == 1:  # (no cell twice)
             return fs[0]
+        if self._foot_core() is not None:  # (_count takes each cell once, and nobody else minds a cell that is there twice)
+            return torch.cat([f[0] for f in fs]), torch.cat([f[1] for f in fs])
         return torch.unique(torch.cat([f[0] for f in fs])), torch.unique(torch.cat([f[1] for f in fs]))
 
     def _job_foot(self, j):
@@ -919,6 +923,10 @@ class Router:
         if c is not None and c[0] is j["path"]:
             return c[1]
         g, k, P = self.g, j["net"], j["path"]
+        out = self._foot_marked(j)
+        if out is not None:
+            j["_foot"] = (P, out)
+            return out
         O, HW = self._offs(j), g.H * g.W
         Pt = torch.as_tensor(P, device=self.dev)
         lv = self._levels_t(k, P, Pt, j.get("wide"))
@@ -949,6 +957,50 @@ class Router:
         j["_foot"] = (P, (it_, iv))
         return it_, iv
 
+    def _foot_core(self):
+        """The compiled core, where it can make footprints (Nvidia), else None. COPPERWAY_FOOT=0 turns it off."""
+        if not str(self.dev).startswith("cuda") or not FOOT_CORE:
+            return None
+        pc = _core.load()
+        if pc is None or not hasattr(pc, "foot_mark"):
+            return None
+        if self._bits is None:  # one bit for each cell of the board: tracks (L, H, W), then vias (H, W)
+            HW = self.g.H * self.g.W
+            self._bits = torch.zeros((self.g.L * HW + 31) // 32 + (HW + 31) // 32, dtype=torch.int32, device=self.dev)
+        return pc
+
+    def _foot_marked(self, j):
+        """_job_foot in one step of the core (kernels.cu foot_mark): the same cells, in no order. None: not for this one."""
+        g, k, P = self.g, j["net"], j["path"]
+        pc = self._foot_core()
+        if pc is None or not len(P) or self.must[k] or self._small(j) or (j.get("step") is not None and j["step"][0] is P):
+            return None
+        ci = int(g.net_cls[k])
+        key = ci, self.width[k] if self.extra[k] else None
+        if key not in self._heads or self._heads[key][0] is not self.koff[ci]:
+            O = self.koff[ci]
+            wide = self._wide_kernels(ci, self.width[k]) if self.extra[k] else (O["track"][:0], O["track"][:0])
+            lists = [x.cpu().numpy() for x in (O["neck"], O["track"], wide[0], O["via_track"], wide[1], O["track_via"], O["via_via"])]
+            n = np.array([len(x) for x in lists])
+            head = np.concatenate([np.stack([np.cumsum(n) - n, n], 1), *lists]).astype(np.int32)
+            self._heads[key] = O, torch.as_tensor(head, device=self.dev), n, max(int(np.abs(x).max()) for x in lists if len(x))
+        _, head, n, reach = self._heads[key]
+        V = self._vias(j)
+        rows = np.zeros((len(P) + len(V), 4), np.int32)
+        rows[:len(P), :3], rows[len(P):, :3], rows[len(P):, 3] = P, V, 2
+        if j.get("wide") is not None and j["wide"][0] is P:
+            rows[:len(P), 3] = j["wide"][1]
+        h, w = np.ptp(rows[:, 1]) + 2 * reach + 1, np.ptp(rows[:, 2]) + 2 * reach + 1  # (all cells lie in this box)
+        cap = int(min(g.L * h * w, max(len(P) * n[:3].max() + len(V) * g.L * n[5], len(P) * n[3:5].max() + len(V) * n[6])))
+        out = torch.empty(2 * cap, dtype=torch.int64, device=self.dev)
+        rt = torch.as_tensor(rows, device=self.dev)
+        count = torch.zeros(2, dtype=torch.int32, device=self.dev)
+        own = g.owner_t[ci]
+        nt, nv = pc.foot_mark(rt.data_ptr(), len(rows), head.data_ptr(), int(n.max()), own.data_ptr(), own.dtype == torch.int16,
+                              out.data_ptr(), cap, count.data_ptr(), self._bits.data_ptr(), int(k), g.L, g.H, g.W,
+                              torch.cuda.current_stream().cuda_stream)
+        return out[:nt].clone(), out[cap:cap + nv].clone()  # (a copy: the room for the worst case goes back)
+
     def _refresh(self, nets):
         t0 = time.monotonic()
         self._refresh_nets(nets)
@@ -961,7 +1013,7 @@ class Router:
         g = self.g
         todo = [j for j in jobs if j["path"] is not None and not (j.get("_foot") is not None and j["_foot"][0] is j["path"])
                 and not self.must[j["net"]] and not self._small(j)]  # (_job_foot knows required widths and smaller vias)
-        if len(todo) < 2:
+        if len(todo) < (2 if self._foot_core() is None else 16):  # (the core is quicker one by one, up to about here)
             return
         HW, NT = g.H * g.W, g.L * g.H * g.W
         groups: dict = {}
@@ -1020,6 +1072,13 @@ class Router:
             j["_foot"] = (j["path"], (a, b))
 
     def _refresh_nets(self, nets):
+        try:
+            self._refresh_all(nets)
+        except BaseException:
+            self._bits = None  # (a step that stopped half way can leave bits: the next call starts with a clean map)
+            raise
+
+    def _refresh_all(self, nets):
         self._prefetch_foot([j for k in nets for j in self.by_net.get(k, [])])
         for k in nets:
             old = self.foot.pop(k, None)
@@ -1038,7 +1097,13 @@ class Router:
         if self.occ_up is not None:
             d = self.up[self.g.net_cls[k]]
             maps.append((self.occ_up, self._grown(f, d) if d else f))
+        pc = self._foot_core()
         for occ, cells in maps:
+            if pc is not None:
+                for o, c, at in zip(occ, cells, (0, (self.g.L * self.g.H * self.g.W + 31) // 32)):
+                    c = c.contiguous()
+                    pc.foot_count(c.data_ptr(), len(c), o.data_ptr(), self._bits[at:].data_ptr(), sign, torch.cuda.current_stream().cuda_stream)
+                continue
             for o, c in zip(occ, cells):
                 o.index_add_(0, c, torch.full_like(c, sign, dtype=torch.float))
 
@@ -2664,7 +2729,8 @@ class Router:
         others = self._occ(k)[0].view(g.L, g.H, g.W).clone()
         f = self.foot.get(k)
         if f is not None:
-            others.view(-1).index_add_(0, f[0], -torch.ones_like(f[0], dtype=torch.float))
+            mine = torch.unique(f[0])  # (a net's list can have a cell more than once)
+            others.view(-1).index_add_(0, mine, -torch.ones_like(mine, dtype=torch.float))
         if self.apart is not None and k in self.apart.of:
             others += self.apart.window(k, (0, g.H, 0, g.W))[0]
         out = {}

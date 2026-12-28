@@ -363,3 +363,68 @@ __device__ void costs_impl(const int *jobs, const float *O, const float *Ov, con
     }
 COSTS(costs_i16, short)
 COSTS(costs_i32, int)
+
+#ifndef AFTER_LOADS  // Nvidia only: nobody has tried this on an AMD card
+// ---- Footprints: the cells where other nets may not put a track or a via, because of one connection. A map with one bit for each
+// cell of the board says which cells are in the list already, so nothing needs a sort. The map is zero between the calls.
+
+// Lists the cells of one connection, each once, in no order. rows (n x 4): layer, row, column and kind of a path cell (0 normal, 1 wide,
+// 2 a via). head: start and length of 7 lists of offsets (neck, track, wide track; vias near a track, near a wide one; tracks near
+// a via, vias near a via), then the offsets (row, column). A normal cell is a neck where the owner map does not let the normal width in.
+// out: up to cap cells of tracks, then those of vias. count: how many of each.
+// Grid: (ceil(longest list / 256), n).
+template <typename T>
+__device__ __forceinline__ void foot_mark_impl(const int *rows, const int *head, const T *owner, long long *out, int *count,
+                                               unsigned *bits, int net, int L, int H, int W, long long cap) {
+    const int *r = rows + 4 * blockIdx.y;
+    const int o = blockIdx.x * blockDim.x + threadIdx.x;
+    const long long HW = (long long)H * W, words = (L * HW + 31) / 32;
+    int lt, lv;
+    if (r[3] == 2) {
+        lt = 5;
+        lv = 6;
+    } else {
+        const int v = owner[(r[0] * (long long)H + r[1]) * W + r[2]];
+        lt = v == -1 || v == net ? (r[3] == 1 ? 2 : 1) : 0;
+        lv = lt == 2 ? 4 : 3;
+    }
+    for (int part = 0; part < 2; ++part) {
+        const int *h = head + 2 * (part ? lv : lt);
+        if (o >= h[1]) continue;
+        const int *d = head + 14 + 2 * (h[0] + o);
+        const int i = r[1] + d[0], j = r[2] + d[1];
+        if (i < 0 || i >= H || j < 0 || j >= W) continue;
+        const bool all = !part && r[3] == 2;  // tracks keep away from a via on every layer
+        for (int l = all ? 0 : part ? 0 : r[0]; l < (all ? L : part ? 1 : r[0] + 1); ++l) {
+            const long long c = (l * (long long)H + i) * W + j;
+            const unsigned bit = 1u << (c & 31);
+            unsigned *w = bits + (part ? words : 0) + (c >> 5);
+            if ((*w & bit) || (atomicOr(w, bit) & bit)) continue;
+            const int at = atomicAdd(count + part, 1);
+            if (at < cap) out[(part ? cap : 0) + at] = c;
+        }
+    }
+}
+extern "C" __global__ void foot_mark_i16(const int *rows, const int *head, const short *owner, long long *out, int *count,
+                                         unsigned *bits, int net, int L, int H, int W, long long cap) {
+    foot_mark_impl(rows, head, owner, out, count, bits, net, L, H, W, cap);
+}
+extern "C" __global__ void foot_mark_i32(const int *rows, const int *head, const int *owner, long long *out, int *count,
+                                         unsigned *bits, int net, int L, int H, int W, long long cap) {
+    foot_mark_impl(rows, head, owner, out, count, bits, net, L, H, W, cap);
+}
+
+// Adds `by` to the count of each cell in the list, once for each cell however often it is there.
+extern "C" __global__ void foot_count(const long long *idx, long long n, float *occ, unsigned *bits, float by) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= n) return;
+    const long long c = idx[e];
+    const unsigned bit = 1u << (c & 31);
+    if (!(atomicOr(bits + (c >> 5), bit) & bit)) occ[c] = __fadd_rn(occ[c], by);  // (only one thread gets here for a cell)
+}
+
+extern "C" __global__ void foot_clear(const long long *idx, long long n, unsigned *bits) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e < n) bits[idx[e] >> 5] = 0;
+}
+#endif

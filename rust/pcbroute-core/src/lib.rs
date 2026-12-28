@@ -58,6 +58,7 @@ struct Core {
     own_mark: Function,
     others: Function,
     costs: [Function; 2], // owner maps int16, int32
+    foot: Option<[Function; 4]>, // foot_mark (owner maps int16, int32), foot_count, foot_clear: Nvidia only
     arch: String,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
@@ -69,7 +70,11 @@ static CORE: OnceLock<Result<Core, String>> = OnceLock::new();
 fn build(driver: Driver, arch: String) -> Result<Core, String> {
     let func = |name: &str| driver.function(name);
     let scans = [func("scan_p0")?, func("scan_m0")?, func("scan_pp")?, func("scan_pm")?, func("scan_mp")?, func("scan_mm")?];
-    Ok(Core { scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
+    let foot = match &driver {
+        Driver::Cuda(_) => Some([func("foot_mark_i16")?, func("foot_mark_i32")?, func("foot_count")?, func("foot_clear")?]),
+        Driver::Hip(_) => None,
+    };
+    Ok(Core { foot, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
               targets: func("targets")?, round_begin: func("round_begin")?, round_end: func("round_end")?,
               own_mark: func("own_mark")?, others: func("others")?, costs: [func("costs_i16")?, func("costs_i32")?],
               arch, driver })
@@ -290,6 +295,47 @@ fn costs(jobs: u64, b: i64, idx_t: u64, who_t: u64, n_t: i64, idx_v: u64, who_v:
            args!(jb, o_, ov_, hi, lc, otn, onn, ovw, th, zz, cc, cvv, l_, h_, w_, hb_, wb_, pr, vc, hd))
 }
 
+fn foot_launch(c: &Core, f: Function, n: i64, stream: u64, args: &mut [*mut c_void]) -> PyResult<()> {
+    if n > 0 { launch(c, f, (((n + 255) / 256) as u32, 1), 256, stream, args) } else { Ok(()) }
+}
+
+/// The footprint of one connection (kernels.cu foot_mark): rows (n, 4) int32, head int32 with `longest` = its longest list, owner (L, H, W)
+/// of the net's class, out (2 x cap,) int64, count (2,) int32 zeros, bits: one bit for each cell, first L x H x W, then H x W, zero
+/// before and after. Returns the number of cells for tracks and for vias.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn foot_mark(rows: u64, n: i64, head: u64, longest: i64, owner: u64, i16: bool, out: u64, cap: i64, count: u64, bits: u64, net: i32,
+             l: i32, h: i32, w: i32, stream: u64) -> PyResult<(i64, i64)> {
+    let c = core()?;
+    let f = c.foot.ok_or_else(|| PyRuntimeError::new_err("no footprints on this card"))?;
+    let (mut r, mut hd, mut ow, mut o, mut ct, mut b, mut k, mut l_, mut h_, mut w_, mut cp) =
+        (rows, head, owner, out, count, bits, net, l, h, w, cap);
+    launch(c, f[if i16 { 0 } else { 1 }], (((longest + 255) / 256) as u32, n as u32), 256, stream,
+           args!(r, hd, ow, o, ct, b, k, l_, h_, w_, cp))?;
+    let mut host = [0i32; 2];
+    c.driver.read(host.as_mut_ptr() as *mut c_void, count, 8, stream).map_err(PyRuntimeError::new_err)?;
+    let (nt, nv) = (host[0] as i64, host[1] as i64);
+    if nt > cap || nv > cap {
+        return Err(PyRuntimeError::new_err(format!("foot_mark: {nt} and {nv} cells, room for {cap}")));
+    }
+    let words = (l as i64 * h as i64 * w as i64 + 31) / 32;
+    for (at, m, bt) in [(out, nt, bits), (out + 8 * cap as u64, nv, bits + 4 * words as u64)] {
+        let (mut i, mut m_, mut b) = (at, m, bt);
+        foot_launch(c, f[3], m, stream, args!(i, m_, b))?;
+    }
+    Ok((nt, nv))
+}
+
+/// Adds `by` to occ for each cell in idx (n,) int64, once for each cell also when the list has it more than once. bits as in foot_mark.
+#[pyfunction]
+fn foot_count(idx: u64, n: i64, occ: u64, bits: u64, by: f32, stream: u64) -> PyResult<()> {
+    let c = core()?;
+    let f = c.foot.ok_or_else(|| PyRuntimeError::new_err("no footprints on this card"))?;
+    let (mut i, mut m, mut o, mut b, mut y) = (idx, n, occ, bits, by);
+    foot_launch(c, f[2], n, stream, args!(i, m, o, b, y))?;
+    foot_launch(c, f[3], n, stream, args!(i, m, b))
+}
+
 /// The version of these functions' arguments: router/core.py refuses a build that does not match.
 #[pyfunction]
 fn abi() -> u32 {
@@ -309,5 +355,7 @@ fn pcbroute_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(trace, m)?)?;
     m.add_function(wrap_pyfunction!(relax, m)?)?;
     m.add_function(wrap_pyfunction!(costs, m)?)?;
+    m.add_function(wrap_pyfunction!(foot_mark, m)?)?;
+    m.add_function(wrap_pyfunction!(foot_count, m)?)?;
     Ok(())
 }
