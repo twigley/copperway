@@ -5,8 +5,9 @@ import math
 import numpy as np
 import pytest
 
+from copperway.io import sexpr
 from copperway.router import board as bmod
-from copperway.router.board import Pad, pads_touching
+from copperway.router.board import Pad, _pad, pads_touching
 from copperway.router.grid import pad_dist
 
 PLATED = """(version 1)
@@ -103,3 +104,25 @@ def test_the_opening_of_an_l_shaped_pad_belongs_to_the_pad(angle):
     assert pads_touching(opening, 0.0, [p]) == [p]
     away = [turn(*q) for q in [(0.2, 0.2), (0.6, 0.2), (0.6, 0.6), (0.2, 0.6)]]  # in the inner corner, on no copper
     assert pads_touching(away, 0.0, [p]) == []
+
+
+@pytest.mark.parametrize("delta, corners", [  # KiCad 10's own corners (PAD.GetEffectivePolygon) of a pad of 1.5 x 1 mm
+    ((0, 0.7), [(-0.4, -0.5), (0.4, -0.5), (1.1, 0.5), (-1.1, 0.5)]),
+    ((-0.3, 0), [(-0.75, -0.35), (0.75, -0.65), (0.75, 0.65), (-0.75, 0.35)]),
+    ((0.4, -0.1), [(-0.8, -0.7), (0.8, -0.3), (0.7, 0.3), (-0.7, 0.7)])])
+def test_a_trapezoid_pad_has_the_shape_of_kicad(delta, corners):
+    fp = sexpr.parse("(footprint x (at 0 0))")
+    pad = sexpr.parse(f'(pad "2" smd trapezoid (at 0 0) (size 1.5 1) (rect_delta {delta[0]} {delta[1]}) (layers "F.Cu"))')
+    p = _pad(fp, pad, {}, ["F.Cu", "B.Cu"], "U2")
+    x, y = np.array(corners).T
+    assert np.allclose(pad_dist(p, x, y), 0, atol=1e-9)
+    assert (pad_dist(p, x * 0.99, y * 0.99) < 0).all() and (pad_dist(p, x * 1.01, y * 1.01) > 0).all()
+    assert p.w / 2 == pytest.approx(abs(x).max()) and p.h / 2 == pytest.approx(abs(y).max())
+
+
+def test_a_via_beside_a_trapezoid_pad_is_too_close():
+    # otter-iron, U2 pad 2: KiCad measured 0.1131 mm from the pad to a via of 0.5 mm. As a rectangle it was 0.218 mm.
+    fp = sexpr.parse("(footprint x (at 118.4335 82.95 180))")
+    pad = sexpr.parse('(pad "2" smd trapezoid (at -0.0762 0 270) (size 1.5 1) (rect_delta 0 0.7) (layers "F.Cu"))')
+    p = _pad(fp, pad, {}, ["F.Cu", "B.Cu"], "U2")
+    assert pad_dist(p, np.array([118.4737]), np.array([81.7316]))[0] - 0.25 == pytest.approx(0.1131, abs=2e-4)

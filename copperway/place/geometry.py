@@ -141,13 +141,7 @@ def at_pose(fp, rot, bottom) -> Geometry:
                     elif points:
                         copper.append(_shape((transform(*pt) for pt in points), radius))
             else:
-                # Keep the full rectangular envelope for trapezoid/chamfer variants.
-                delta = node.child("rect_delta")
-                w, h = p.w, p.h
-                if delta is not None:
-                    w += abs(float(delta[2]))
-                    h += abs(float(delta[1]))
-                copper.append(_rect(w, h, min(p.rr, w / 2, h / 2), transform))
+                copper.append(_rect(p.w, p.h, min(p.rr, p.w / 2, p.h / 2), transform))  # (a chamfered corner counts as copper)
         hole = _rect(*p.hole, min(p.hole) / 2,
                      lambda x, y: transform(x, y, hx, hy)) if p.drill else None
         face = _sides(node, "Cu", bottom)

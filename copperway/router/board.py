@@ -336,6 +336,11 @@ def _pad(fp, p, codes, copper, ref, version: int = 0) -> Pad | None:
         sx, sy = sx + cx, sy + cy
         prims = [(k, (q[0] - cx, q[1] - cy, q[2]) if k == "disk" else [(x - cx, y - cy) for x, y in q], gw)
                  for k, q, gw in prims]
+    skew = p.child("rect_delta")
+    if shape == "trapezoid" and skew is not None and (_f(skew, 1) or _f(skew, 2)):  # two sides differ in length by this much
+        a, b, u, v = w / 2, h / 2, _f(skew, 1) / 2, _f(skew, 2) / 2
+        prims.append(("poly", [(-a + v, -b - u), (a - v, -b + u), (a + v, b - u), (-a - v, b + u)], 0.0))
+        w, h = w + 2 * abs(v), h + 2 * abs(u)
     ox, oy = local_to_board(sx, sy, _f(at, 3), False)
     rr = 0.0
     if shape in ("circle", "oval"):
