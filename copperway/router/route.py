@@ -3889,7 +3889,11 @@ def _route_board(a, dst: Path, progress, stage: contextlib.ExitStack) -> dict:
     t0 = time.monotonic()
     with stop.interruptible():  # no track yet: a stop ends the run here
         b, r, guide, name, t_grid = _load(a, progress)
-    pitch = r.g.pitch
+    pitch, early = r.g.pitch, None
+    if not a.no_drc:  # KiCad's check of the input board needs nothing from us: it runs while we route
+        os.environ["COPPERWAY_REFILL_POURS"] = "1"
+        early = stage.enter_context(stop.background(lambda: _input_drc(a.board, b.rules.rules_file, b.rules if b.rules.copper else None,
+                                                                       max(KICAD_S, a.budget))))
     rep = r.run(a.iters, a.budget, log=lambda _: None, progress=progress)  # (the rounds are in the report)
     if stop.requested() and rep["connections"] and rep["unrouted"] == rep["connections"]:
         raise stop.Stopped  # not one connection has a path: the board would be the input
@@ -3945,11 +3949,15 @@ def _route_board(a, dst: Path, progress, stage: contextlib.ExitStack) -> dict:
     rep["quality"] = q
     was_open = None  # KiCad's open connections of the input board (only a run with chosen nets asks)
     if not a.no_drc:
-        import os
         from ..verify import drc_kicad
         from ..verify.opens import open_connections
-        os.environ["COPPERWAY_REFILL_POURS"] = "1"
         failed = OSError, RuntimeError, ValueError, subprocess.SubprocessError  # (a stopped check leaves the board as written)
+        if not early.done():  # (one KiCad at a time)
+            kicad("its check of your board before routing, to compare")
+        try:
+            before = early.result()
+        except Exception:  # noqa: BLE001: it runs again below, after the check of the new board
+            before = None
         kicad("its design rule check (DRC) of the new board")
         first_start = time.monotonic()
         try:
@@ -3977,9 +3985,10 @@ def _route_board(a, dst: Path, progress, stage: contextlib.ExitStack) -> dict:
                 print(f"warning: the board without {len(drop)} via(s) that joined nothing was not checked, so they stay: {_drc_failure(e)}")
     if not a.no_drc and d is not None:
         # a starved thermal or a cut pour names the pad / zone, not our track: also count what the input did not have
-        kicad("its check of your board before routing, to compare", needed())
         try:  # (never saves the input; with a rules file, a copy of it with the same rules as the output)
-            before = _input_drc(a.board, applied, b.rules if b.rules.copper else None, needed())
+            if before is None:
+                kicad("its check of your board before routing, to compare", needed())
+                before = _input_drc(a.board, applied, b.rules if b.rules.copper else None, needed())
             was, checked = before.errors, True
             if b.chosen and not before.unconnected_capped:
                 was_open = open_connections(before.unconnected)

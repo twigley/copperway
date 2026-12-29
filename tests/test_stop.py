@@ -240,3 +240,27 @@ def test_a_report_line_only_while_the_run_goes_on(capsys):
         return 0
     assert stop.guard(command) == 0
     assert capsys.readouterr().out.count("Routing: Stopping. If there are finished tracks, Copperway keeps them") == 1
+
+
+def test_a_background_call_gives_its_value_or_its_error():
+    with stop.background(lambda: 7) as early:
+        assert early.result() == 7 and early.done()
+
+    def fail():
+        raise ValueError("no")
+    with stop.background(fail) as early, pytest.raises(ValueError, match="no"):
+        early.result()
+
+
+def test_a_background_call_ends_with_its_block():
+    out, start = [], time.monotonic()
+
+    def call():
+        try:
+            stop.run_child(_sleep(60), text=True, timeout=60)
+        except stop.Cancelled:
+            out.append("ended")
+    with stop.background(call) as early:
+        time.sleep(0.5)
+        assert not early.done()
+    assert out == ["ended"] and early.done() and time.monotonic() - start < 20

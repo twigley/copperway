@@ -162,11 +162,57 @@ def guard(command) -> int:
     return EXIT
 
 
+class Cancelled(Exception):
+    """The run ended before the end of a call in background()."""
+
+
+_mine = threading.local()  # .end: the event that ends the calls of this thread (background)
+
+
+class Early:
+    """A call that runs in a thread, beside the rest of the run."""
+
+    def __init__(self, call):
+        self.end, self._out, self._error = threading.Event(), None, None
+
+        def work():
+            _mine.end = self.end
+            try:
+                self._out = call()
+            except BaseException as e:  # noqa: BLE001: result() raises it in the thread that asks
+                self._error = e
+        self._thread = threading.Thread(target=work, daemon=True)
+        self._thread.start()
+
+    def done(self) -> bool:
+        return not self._thread.is_alive()
+
+    def result(self):
+        """Wait for the call. Its value, or its error."""
+        while self._thread.is_alive():
+            self._thread.join(TICK_S)  # (in steps, so that a stop can come through on Windows)
+        if self._error is not None:
+            raise self._error
+        return self._out
+
+
+@contextmanager
+def background(call):
+    """Run `call` in a thread during this block. At the end of the block, a kicad-cli that it still waits for is ended."""
+    early = Early(call)
+    try:
+        yield early
+    finally:
+        early.end.set()
+        early._thread.join(10 * TICK_S + 5)
+
+
 def run_child(cmd: list[str], *, timeout: float | None = None, **kw) -> subprocess.CompletedProcess:
     """subprocess.run with captured output, for kicad-cli. In a command that listens, a stop can leave the call: plain
     subprocess.run blocks the signal on Windows until the child ends. And Ctrl+C in a console goes to every process
     there, so the child must ignore it: the final check has to finish."""
-    if not _S.on:
+    cancel = getattr(_mine, "end", None)
+    if not _S.on and cancel is None:
         return subprocess.run(cmd, timeout=timeout, capture_output=True, **kw)
     start = cmd
     if sys.platform == "win32":
@@ -181,6 +227,8 @@ def run_child(cmd: list[str], *, timeout: float | None = None, **kw) -> subproce
                     out, err = p.communicate(timeout=TICK_S)
                     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
                 except subprocess.TimeoutExpired:
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled from None
                     if end is not None and time.monotonic() >= end:
                         raise subprocess.TimeoutExpired(cmd, timeout) from None
         except BaseException:
