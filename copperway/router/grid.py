@@ -32,7 +32,7 @@ from .board import Board, Pad, pads_touching
 from .board import planes as bmod_planes
 
 FREE, BLOCKED = -1, -2
-STATS = {"relax_iters": 0, "batches": 0, "cells": 0}  # search() totals, for profiling
+STATS = {"relax_iters": 0, "batches": 0, "cells": 0, "outside": 0}  # search() totals, for profiling (outside: see _in_window)
 INF = float("inf")
 VIA_PAD_GAP = 0.1  # mm of ring-to-SMD-pad-edge our vias keep: with no mask dam, solder runs down the hole
 OUTER_POUR_COST = 1.5  # a track cell on the one outer layer with a large ground pour
@@ -699,6 +699,19 @@ def _late(it: int) -> bool:
     return DEADLINE is not None and it % 8 == 7 and time.monotonic() > DEADLINE
 
 
+def _in_window(j: dict, key: str) -> np.ndarray:
+    """The cells of j[key] ("src" or "dst") inside the job's window. A cell outside it is a fault of the caller, and on a graphics card
+    such an index ends all work of the process (issue 75): it stops here, before the card sees it."""
+    c, (i0, i1, j0, j1) = j[key], j["win"]
+    ok = (c[:, 1] >= i0) & (c[:, 1] < i1) & (c[:, 2] >= j0) & (c[:, 2] < j1)
+    if ok.all():
+        return c
+    STATS["outside"] += int((~ok).sum())
+    if not ok.any():
+        raise IndexError(f"net {j.get('net')}: no cell of its {key} is inside the search window")
+    return c[ok]
+
+
 def search(grid: Grid, jobs: list[dict], cost_t: torch.Tensor, cost_v: torch.Tensor, max_iter: int | None = None,
            settle: bool = False):
     """jobs: {net (id), win (i0, i1, j0, j1), src, dst ((n, 3) global cells)}; cost_t (L, H, W) / cost_v (H, W):
@@ -714,10 +727,12 @@ def search(grid: Grid, jobs: list[dict], cost_t: torch.Tensor, cost_v: torch.Ten
     D = torch.full((B, L, Hb, Wb), INF, device=dev)
     tgt = torch.zeros((B, L, Hb, Wb), dtype=torch.bool, device=dev)
     # every job's sources / targets in one transfer each: (b, l, i, j) window-local
-    def local(key):
-        return torch.as_tensor(np.concatenate([np.column_stack([np.full(len(j[key]), b), j[key][:, 0], j[key][:, 1] - j["win"][0],
-                                                                j[key][:, 2] - j["win"][2]]) for b, j in enumerate(jobs)]), device=dev)
-    s, t = local("src"), local("dst")
+    srcs, dsts = ([_in_window(j, key) for j in jobs] for key in ("src", "dst"))
+
+    def local(ends):
+        return torch.as_tensor(np.concatenate([np.column_stack([np.full(len(c), b), c[:, 0], c[:, 1] - j["win"][0], c[:, 2] - j["win"][2]])
+                                               for b, (j, c) in enumerate(zip(jobs, ends))]), device=dev)
+    s, t = local(srcs), local(dsts)
     D[s[:, 0], s[:, 1], s[:, 2], s[:, 3]] = 0.0
     tgt[t[:, 0], t[:, 1], t[:, 2], t[:, 3]] = True
     D.masked_fill_(~torch.isfinite(C), INF)  # a blocked source is no start (hard routing: a pad cell in another net's footprint)
@@ -733,10 +748,10 @@ def search(grid: Grid, jobs: list[dict], cost_t: torch.Tensor, cost_v: torch.Ten
         for dy, dx, _ in DIRS[4:]:  # entering (i, j) from (i-dy, j-dx): (i-dy, j) and (i, j-dx) must be passable too
             diag_ok[(dy, dx)] = pp[..., 1 - dy:1 - dy + Hb, 1:1 + Wb] & pp[..., 1:1 + Hb, 1 - dx:1 - dx + Wb]
         step = {(dy, dx): (C if not (dy and dx) else torch.where(diag_ok[(dy, dx)], ln * C, INF)) for dy, dx, ln in DIRS}
-    T = max(len(j["dst"]) for j in jobs)
+    T = max(len(c) for c in dsts)
     ti = np.empty((B, T), np.int64)  # flat target cells per job, padded by repeating its first
-    for b, j in enumerate(jobs):
-        f = j["dst"][:, 0] * Hb * Wb + (j["dst"][:, 1] - j["win"][0]) * Wb + j["dst"][:, 2] - j["win"][2]
+    for b, (j, c) in enumerate(zip(jobs, dsts)):
+        f = c[:, 0] * Hb * Wb + (c[:, 1] - j["win"][0]) * Wb + c[:, 2] - j["win"][2]
         ti[b, :len(f)], ti[b, len(f):] = f, f[0]
     tgt_idx = torch.as_tensor(ti, device=dev)
     rounds = relax(D, step, CVb, max_iter, scan, None if settle else tgt_idx)

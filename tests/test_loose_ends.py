@@ -1,8 +1,12 @@
 """A connection can end on the track of another one (_improve, _share_vias). A later pass must not leave that end on nothing."""
 import time
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
+import torch
 
+from copperway.router import grid as gridmod
 from copperway.router import small_via
 from copperway.router.board import load as _load_board
 from copperway.router.route import Router
@@ -52,6 +56,18 @@ def test_a_new_end_on_a_long_pad_stays_in_the_window(tmp_path):
         assert len(c) and (c[:, 1] >= i0).all() and (c[:, 1] < i1).all() and (c[:, 2] >= j0).all() and (c[:, 2] < j1).all()
     r.route_batch([j], 1.0, hard=True)
     assert j["path"] is not None and {tuple(j["path"][0]), tuple(j["path"][-1])} <= _cells(r, "A")
+
+
+def test_an_end_outside_the_window_does_not_reach_the_card():
+    # any other fault like that of issue 75: the search leaves out the cells outside the window. Where none is left, it says so
+    C, CV = torch.ones(1, 1, 8, 8), torch.full((1, 8, 8), 5.0)
+    cells = lambda *c: np.array([(0, *x) for x in c])  # noqa: E731
+    j = {"net": 0, "win": (10, 18, 10, 18), "src": cells((9, 12), (11, 12), (30, 12)), "dst": cells((11, 16), (11, 18), (11, 9))}
+    n = gridmod.STATS["outside"]
+    path = gridmod.search(SimpleNamespace(L=1, device="cpu"), [j], C, CV)[0]
+    assert tuple(path[0]) == (0, 11, 12) and tuple(path[-1]) == (0, 11, 16) and gridmod.STATS["outside"] == n + 4
+    with pytest.raises(IndexError, match="no cell of its dst"):
+        gridmod.search(SimpleNamespace(L=1, device="cpu"), [{**j, "dst": cells((11, 18))}], C, CV)
 
 
 def _hanger(tmp_path):
