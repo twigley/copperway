@@ -97,6 +97,7 @@ struct Batch {
     wipe: Function,
     bound: Function,
     slack: Function,
+    pack: Function,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
 unsafe impl Send for Core {}
@@ -119,7 +120,7 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
         Driver::Cuda(_) => Some(Batch { counts: func("window_counts")?, own_out: func("own_out")?,
                                         pair_grow: func("pair_grow")?, pair_near: func("pair_near")?, no_via: func("no_via")?, start: func("tile_start")?,
                                         source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")?, wipe: func("foot_wipe")?,
-                                        bound: func("tile_bound")?, slack: func("tile_slack")? }),
+                                        bound: func("tile_bound")?, slack: func("tile_slack")?, pack: func("tile_pack")? }),
         Driver::Hip(_) => None,
     };
     Ok(Core { foot, tiles, batch, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
@@ -427,7 +428,7 @@ fn costs_batch(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
 /// copied to dev: tgt (B, T) int64 (relax_tiles), head (4, B) int64 (kernels.cu tile_ends; its first row holds inf x 2^32), src (n_src,) int64
 /// flat cells of the whole batch, old (n_old,) int64 the same for the paths that jobs have now (kernels.cu tile_bound), state (5,) int32 zeros,
 /// best (B,) float32: 0 for a job with such a path, else inf, box (B, 6) float32 with inf as the least cost.
-/// d (B, L, H, W) and out (B, maxlen) int64: any content; flags: B x tile rows x tile columns x (2 L + 1) bytes, any content.
+/// d (B, L, H, W) and out (B, maxlen) int64: any content, and d has no distances afterwards; flags: B x tile rows x tile columns x (2 L + 1) bytes, any content.
 /// Returns the passes, head (4, B) and the cells of each path, one after the other, for the jobs that have one.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
@@ -464,19 +465,33 @@ fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64
     trace(d, c_, cv, head + 8 * b as u64, out, head + 16 * b as u64, b, h, w, maxlen, tie, l as i32, stream)?;
     last = 1;
     foot_launch(c, f.ends, b, stream, args!(d_, o_, hd, bb, cl, ml, last))?;
-    let mut hv = vec![0i64; 4 * b as usize];
-    c.driver.read(hv.as_mut_ptr() as *mut c_void, head, 32 * b as usize, stream).map_err(PyRuntimeError::new_err)?;
-    let k = b as usize;
-    let mut paths: Vec<u8> = Vec::new();
-    for j in 0..k {
-        if (hv[j] >> 32) < 0x7f80_0000 && hv[3 * k + j] == 1 {
-            let (at, m) = (paths.len(), 8 * hv[2 * k + j] as usize);
-            paths.resize(at + m, 0);
-            c.driver.read(paths[at..].as_mut_ptr() as *mut c_void, out + (8 * maxlen * j as i64) as u64, m, stream).map_err(PyRuntimeError::new_err)?;
+    // one wait for the head and the paths, in the room of d, which nobody needs any more. Long paths take a second one
+    let (k, room) = (4 * b, b * cells / 2);
+    let mut words = vec![0i64; (k + 512 * b).min(room).max(k) as usize];
+    let whole = room >= k;
+    if whole {
+        let (mut pk, mut cap) = (d, room);
+        launch(c, f.pack, (b as u32, 1), 256, stream, args!(o_, hd, pk, bb, ml, cap))?;
+    }
+    c.driver.read(words.as_mut_ptr() as *mut c_void, if whole { d } else { head }, 8 * words.len(), stream).map_err(PyRuntimeError::new_err)?;
+    let n = b as usize;
+    let lens: Vec<usize> = (0..n).map(|j| if (words[j] >> 32) < 0x7f80_0000 && words[3 * n + j] == 1 { words[2 * n + j] as usize } else { 0 }).collect();
+    let (have, all) = (words.len(), 4 * n + lens.iter().sum::<usize>());
+    words.resize(all, 0);
+    if all > have {
+        if whole && all as i64 <= room {
+            c.driver.read(words[have..].as_mut_ptr() as *mut c_void, d + 8 * have as u64, 8 * (all - have), stream).map_err(PyRuntimeError::new_err)?;
+        } else {
+            let mut at = 4 * n;
+            for (j, &m) in lens.iter().enumerate().filter(|(_, &m)| m > 0) {
+                c.driver.read(words[at..].as_mut_ptr() as *mut c_void, out + (8 * maxlen * j as i64) as u64, 8 * m, stream).map_err(PyRuntimeError::new_err)?;
+                at += m;
+            }
         }
     }
-    let raw: Vec<u8> = hv.iter().flat_map(|x| x.to_le_bytes()).collect();
-    Ok((passes, PyBytes::new(py, &raw).unbind(), PyBytes::new(py, &paths).unbind()))
+    let raw: Vec<u8> = words.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let (raw, paths) = raw.split_at(32 * n);
+    Ok((passes, PyBytes::new(py, raw).unbind(), PyBytes::new(py, paths).unbind()))
 }
 
 fn foot_launch(c: &Core, f: Function, n: i64, stream: u64, args: &mut [*mut c_void]) -> PyResult<()> {

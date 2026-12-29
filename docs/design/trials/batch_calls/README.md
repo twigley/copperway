@@ -94,3 +94,15 @@ The time for the same first batches of the negotiation, in a normal run on a lap
 | `zynq-som-pinguz` | 4250 | 57.9 s | 36.0 s | 1.6 times |
 | `pocketmage-v36-keyboard` | 8000 | 59.9 s | 37.2 s | 1.6 times |
 | `ottercast-audio-v2` | 5750 | 58.8 s | 37.2 s | 1.6 times |
+
+## Later: one wait for the paths
+
+After a search, the core read the results and then each path, with one wait for the card for each path. Now the card puts all paths together (`tile_pack`), and one read is enough for most batches. Both builds of the core searched the same batches of real runs:
+
+| Board | Paths that differ | Time per search |
+|---|---|---|
+| `ottercast-audio-v2` | 0 of 3371 | 3.84 to 3.75 ms |
+| `pocketmage-v36-keyboard` | 0 of 3008 | 4.11 to 4.02 ms |
+| `zynq-som-pinguz` | 0 of 4445 | 5.17 to 4.96 ms |
+
+We also tried to ask the card less often if the search is ready. The host asks after 8 passes and then after each 4. Six other settings, up to 16 and 16, gave the same time within 3 % on two boards, so this stays as it is.

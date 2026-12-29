@@ -739,4 +739,19 @@ extern "C" __global__ void tile_ends(const float *D, const long long *out, long 
     if (!last) head[B + b] = head[b] & 0xffffffffLL;
     else head[3 * B + b] = D[b * cells + out[b * maxlen + head[2 * B + b] - 1]] == 0.0f;
 }
+
+// The head of tile_ends and the cells of all paths that end at a source, one after the other, so that the host reads them with one wait. pack
+// has room for cap words. One block of 256 threads for each job.
+extern "C" __global__ void tile_pack(const long long *out, const long long *head, long long *pack, long long B, long long maxlen, long long cap) {
+    const long long b = blockIdx.x, me = threadIdx.x;
+    if (b == 0)
+        for (long long i = me; i < 4 * B; i += 256) pack[i] = head[i];
+    long long at = 4 * B;
+    for (long long q = 0; q <= b; ++q) {
+        const bool there = (head[q] >> 32) < 0x7f800000LL && head[3 * B + q] == 1;
+        if (q < b) at += there ? head[2 * B + q] : 0;
+        else if (there)
+            for (long long i = me; i < head[2 * B + b] && at + i < cap; i += 256) pack[at + i] = out[b * maxlen + i];
+    }
+}
 #endif
