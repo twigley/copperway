@@ -81,6 +81,8 @@ struct Core {
 struct Batch {
     counts: Function,
     own_out: Function,
+    pair_grow: Function,
+    pair_near: Function,
     no_via: Function,
     start: Function,
     source: Function,
@@ -105,7 +107,8 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
         Driver::Hip(_) => None,
     };
     let batch = match &driver {
-        Driver::Cuda(_) => Some(Batch { counts: func("window_counts")?, own_out: func("own_out")?, no_via: func("no_via")?, start: func("tile_start")?,
+        Driver::Cuda(_) => Some(Batch { counts: func("window_counts")?, own_out: func("own_out")?,
+                                        pair_grow: func("pair_grow")?, pair_near: func("pair_near")?, no_via: func("no_via")?, start: func("tile_start")?,
                                         source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")? }),
         Driver::Hip(_) => None,
     };
@@ -362,23 +365,27 @@ fn costs(jobs: u64, b: i64, idx_t: u64, who_t: u64, n_t: i64, idx_v: u64, who_v:
         (jobs, o, ov, hist, layer_cost, owner_t, owner_n, owner_v, tht, c_, cv);
     let mut zz = z;
     let (mut l_, mut h_, mut w_, mut hb_, mut wb_, mut pr, mut vc, mut hd) = (l, h, w, hb, wb, pres, via_cost, hard as i32);
+    let mut maps = 0u64; // all jobs use owner_v
     launch(c, c.costs[if i16 { 0 } else { 1 }], (cells, b as u32), 256, stream,
-           args!(jb, o_, ov_, hi, lc, otn, onn, ovw, th, zz, cc, cvv, l_, h_, w_, hb_, wb_, pr, vc, hd))
+           args!(jb, o_, ov_, hi, lc, otn, onn, ovw, th, zz, cc, cvv, l_, h_, w_, hb_, wb_, pr, vc, hd, maps))
 }
 
-/// `costs` with the host work of a batch in one call; it writes every cell of c and cv. host: int32 words, first the rows of jobs (B, 10),
-/// then the n_no cells of cv where no via may be; dev: room for them on the card. own: (job, cells of tracks, how many, cells of vias, how
-/// many) of the footprint of each job's net. o, ov: scratch as in costs. Nvidia only.
+/// `costs` with the host work of a batch in one call; it writes every cell of c and cv. host: `words` int32 words, copied to dev: the address of
+/// the owner_v map of each job (B,) int64, the rows of jobs (B, 10), the n_no cells of cv where no via may be, then the tables of `pairs`.
+/// own: (job, cells of tracks, how many, cells of vias, how many) of the footprint of each job's net. pairs: (job, its d, word where the cells of
+/// the other half start, how many, word where the offsets start, how many, address of `free`) for each job whose pair has a gap (kernels.cu
+/// pair_near); the row of such a job has d = 0. o, ov: scratch as in costs; p: the same size as o where there are pairs. Nvidia only.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-fn costs_batch(host: u64, dev: u64, b: i64, n_no: i64, own: Vec<(i32, u64, i64, u64, i64)>, occ_t: u64, occ_v: u64, o: u64, ov: u64,
-               hist: u64, layer_cost: u64, owner_t: u64, owner_n: u64, owner_v: u64, tht: u64, z: u64, c_: u64, cv: u64, l: i32, h: i32,
+fn costs_batch(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32, u64, i64, u64, i64)>,
+               pairs: Vec<(i32, i32, i64, i64, i64, i64, u64)>, p: u64, occ_t: u64, occ_v: u64, o: u64, ov: u64,
+               hist: u64, layer_cost: u64, owner_t: u64, owner_n: u64, tht: u64, z: u64, c_: u64, cv: u64, l: i32, h: i32,
                w: i32, hb: i32, wb: i32, pres: f32, via_cost: f32, hard: bool, i16: bool, stream: u64) -> PyResult<()> {
     let c = core()?;
     let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
-    c.driver.write(dev, host, 4 * (10 * b + n_no) as usize, stream).map_err(PyRuntimeError::new_err)?;
+    c.driver.write(dev, host, 4 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
     let cells = ((hb as i64 * wb as i64 + 255) / 256) as u32;
-    let (mut ot, mut ovv, mut jb, mut o_, mut ov_) = (occ_t, occ_v, dev, o, ov);
+    let (mut ot, mut ovv, mut jb, mut o_, mut ov_) = (occ_t, occ_v, dev + 8 * b as u64, o, ov);
     let (mut l_, mut h_, mut w_, mut hb_, mut wb_) = (l, h, w, hb, wb);
     launch(c, f.counts, (cells, b as u32), 256, stream, args!(ot, ovv, jb, o_, ov_, l_, h_, w_, hb_, wb_))?;
     for (job, it, nt, iv, nv) in own {
@@ -387,12 +394,22 @@ fn costs_batch(host: u64, dev: u64, b: i64, n_no: i64, own: Vec<(i32, u64, i64, 
             foot_launch(c, f.own_out, n, stream, args!(idx, n, jb, occ, out, job_, planes, h_, w_, hb_, wb_))?;
         }
     }
-    let (mut hi, mut lc, mut otn, mut onn, mut ovw, mut th, mut zz, mut cc, mut cvv) =
-        (hist, layer_cost, owner_t, owner_n, owner_v, tht, z, c_, cv);
+    for (mut job, d, at, n, off, m, mut free) in pairs {
+        let (mut p_, mut from, mut to, mut grow) = (p, o, p, d);
+        launch(c, f.pair_grow, (cells, l as u32), 256, stream, args!(jb, from, to, job, grow, l_, hb_, wb_))?;
+        if d > 0 { // the grown counts, also where the other half is not near
+            (from, to, grow) = (p, o, 0);
+            launch(c, f.pair_grow, (cells, l as u32), 256, stream, args!(jb, from, to, job, grow, l_, hb_, wb_))?;
+        }
+        let (mut a, mut of, mut n_, mut m_) = (dev + 4 * at as u64, dev + 4 * off as u64, n, m);
+        foot_launch(c, f.pair_near, n * m, stream, args!(jb, a, of, free, p_, o_, n_, m_, job, l_, w_, hb_, wb_))?;
+    }
+    let (mut hi, mut lc, mut otn, mut onn, mut ovw, mut th, mut zz, mut cc, mut cvv, mut maps) =
+        (hist, layer_cost, owner_t, owner_n, 0u64, tht, z, c_, cv, dev);
     let (mut pr, mut vc, mut hd) = (pres, via_cost, hard as i32);
     launch(c, c.costs[if i16 { 0 } else { 1 }], (cells, b as u32), 256, stream,
-           args!(jb, o_, ov_, hi, lc, otn, onn, ovw, th, zz, cc, cvv, l_, h_, w_, hb_, wb_, pr, vc, hd))?;
-    let (mut at, mut n) = (dev + 40 * b as u64, n_no);
+           args!(jb, o_, ov_, hi, lc, otn, onn, ovw, th, zz, cc, cvv, l_, h_, w_, hb_, wb_, pr, vc, hd, maps))?;
+    let (mut at, mut n) = (dev + 48 * b as u64, n_no);
     foot_launch(c, f.no_via, n_no, stream, args!(at, n, cvv))
 }
 

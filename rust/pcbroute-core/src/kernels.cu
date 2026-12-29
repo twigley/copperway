@@ -295,7 +295,7 @@ __device__ __forceinline__ bool owned(const T *o, long long at, int k) {
 template <typename T>
 __device__ void costs_impl(const int *jobs, const float *O, const float *Ov, const float *hist, const float *layer_cost,
                            const T *owner_t, const T *owner_n, const T *owner_v, const T *tht, const unsigned char *Z, float *C, float *CV, int L,
-                           int H, int W, int Hb, int Wb, float pres, float via_cost, int hard) {
+                           int H, int W, int Hb, int Wb, float pres, float via_cost, int hard, const T *const *via_maps) {
     const long long c = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     const long long b = blockIdx.y;
     if (c >= (long long)Hb * Wb) return;
@@ -350,7 +350,7 @@ __device__ void costs_impl(const int *jobs, const float *O, const float *Ov, con
         all_ok = all_ok && ok_t;
     }
     const float ov = oth(Ov + b * Hb * Wb, dv);
-    bool ok_v = owned(owner_v, (long long)ci * HW + g, k) && all_fit;  // the wide track ending at a via fits too
+    bool ok_v = owned(via_maps ? via_maps[b] : owner_v, (long long)ci * HW + g, k) && all_fit;  // the wide track ending at a via fits too
     if (hard) ok_v = ok_v && ov <= 0.0f;
     const float cv = __fmul_rn(__fadd_rn(__fmul_rn(fmaxf(ov, 0.0f), pres), 1.0f), via_cost);
     const bool own_tht = (int)tht[g] == k && all_ok;  // own THT pad: ~free, where a track may sit on every layer
@@ -361,9 +361,9 @@ __device__ void costs_impl(const int *jobs, const float *O, const float *Ov, con
     extern "C" __global__ void NAME(const int *jobs, const float *O, const float *Ov, const float *hist, \
                                     const float *layer_cost, const T *owner_t, const T *owner_n, const T *owner_v, \
                                     const T *tht, const unsigned char *Z, float *C, float *CV, int L, int H, int W, int Hb, int Wb, float pres, \
-                                    float via_cost, int hard) { \
+                                    float via_cost, int hard, const T *const *via_maps) { \
         costs_impl<T>(jobs, O, Ov, hist, layer_cost, owner_t, owner_n, owner_v, tht, Z, C, CV, L, H, W, Hb, Wb, pres, \
-                      via_cost, hard); \
+                      via_cost, hard, via_maps); \
     }
 COSTS(costs_i16, short)
 COSTS(costs_i32, int)
@@ -628,6 +628,32 @@ extern "C" __global__ void own_out(const long long *idx, long long n, const int 
     const int i = (int)(rem / W) - jb[0], j = (int)(rem % W) - jb[1];
     if (i < 0 || i >= jb[2] || j < 0 || j >= jb[3]) return;
     O[(((long long)b * planes + l) * Hb + i) * Wb + j] = __fsub_rn(occ[f], 1.0f);
+}
+
+// A differential pair with a gap: the other half is one more net near each cell `at` (n rows: layer, row, column in the window of job b) of
+// its path, at the m offsets `off`, but not on `free` (H, W: beside the pads of the pair). pair_grow first puts the counts, grown by d cells, in P.
+// pair_near reads P and writes O, so a cell counts once.
+extern "C" __global__ void pair_grow(const int *jobs, const float *O, float *P, int b, int d, int L, int Hb, int Wb) {
+    const long long c = (long long)blockIdx.x * blockDim.x + threadIdx.x, base = (b * (long long)L + blockIdx.y) * Hb * Wb;
+    if (c >= (long long)Hb * Wb) return;
+    const int *jb = jobs + b * 10;
+    const int i = (int)(c / Wb), j = (int)(c % Wb);
+    if (i >= jb[2] || j >= jb[3]) return;
+    float top = O[base + c];
+    for (int a = max(0, i - d); d > 0 && a <= min(jb[2] - 1, i + d); ++a)
+        for (int q = max(0, j - d); q <= min(jb[3] - 1, j + d); ++q) top = fmaxf(top, O[base + (long long)a * Wb + q]);
+    P[base + c] = top;
+}
+
+extern "C" __global__ void pair_near(const int *jobs, const int *at, const int *off, const unsigned char *free, const float *P, float *O,
+                                     long long n, long long m, int b, int L, int W, int Hb, int Wb) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= n * m) return;
+    const int *jb = jobs + b * 10, *a = at + 3 * (e / m), *o = off + 2 * (e % m);
+    const int i = a[1] + o[0], j = a[2] + o[1];
+    if (i < 0 || i >= jb[2] || j < 0 || j >= jb[3] || free[(long long)(jb[0] + i) * W + jb[1] + j]) return;
+    const long long k = ((b * (long long)L + a[0]) * Hb + i) * Wb + j;
+    O[k] = __fadd_rn(P[k], 1.0f);
 }
 
 // No via at these cells of CV.

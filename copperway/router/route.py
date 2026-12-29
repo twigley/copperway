@@ -197,6 +197,11 @@ def _disk_offsets(r: float, device) -> torch.Tensor:
     return _offsets(_disk(r, device))
 
 
+@functools.lru_cache(maxsize=64)
+def _disk_offsets_np(r: float) -> np.ndarray:
+    return _disk_offsets(r, "cpu").numpy()
+
+
 def _late(t0: float, budget_s: float) -> bool:
     """The time budget of a run that began at t0 is used up, or its end came forward because the user stopped the run
     (Router.run)."""
@@ -627,12 +632,17 @@ class Router:
         n = int(math.ceil(R))  # (partner cells up to n outside the window still reach into it)
         # the disk around each cell, not a convolution of the window: that took half of the search of cm4-baseboard
         m = torch.zeros((g.L, i1 - i0 + 4 * n, j1 - j0 + 4 * n), dtype=torch.bool, device=self.dev)
-        near = [P[(P[:, 1] >= i0 - n) & (P[:, 1] < i1 + n) & (P[:, 2] >= j0 - n) & (P[:, 2] < j1 + n)]
-                for j in self.by_net.get(partner, []) if (P := j["path"]) is not None]
-        if near and len(P := np.concatenate(near)):
+        if (P := self._partner_cells(partner, win, n)) is not None:
             Pt, off = torch.as_tensor(P - np.array([0, i0 - 2 * n, j0 - 2 * n]), device=self.dev), _disk_offsets(R, self.dev)
             m[Pt[:, :1], Pt[:, 1:2] + off[:, 0], Pt[:, 2:] + off[:, 1]] = True
         return m[:, 2 * n:2 * n + i1 - i0, 2 * n:2 * n + j1 - j0]
+
+    def _partner_cells(self, partner: int, win, n: int) -> np.ndarray | None:
+        """The path cells of net `partner` in the window or up to n cells outside it."""
+        i0, i1, j0, j1 = win
+        near = [P[(P[:, 1] >= i0 - n) & (P[:, 1] < i1 + n) & (P[:, 2] >= j0 - n) & (P[:, 2] < j1 + n)]
+                for j in self.by_net.get(partner, []) if (P := j["path"]) is not None]
+        return P if near and len(P := np.concatenate(near)) else None
 
     def _held(self, k: int, other: int, win, foot: torch.Tensor) -> torch.Tensor:
         """Where net k may not go beside `other`: its footprint mask, or the pair gap where k's class asks for one."""
@@ -1124,16 +1134,16 @@ class Router:
         Hb = max(j["win"][1] - j["win"][0] for j in like)
         Wb = max(j["win"][3] - j["win"][2] for j in like)
         pc = _core.load() if str(self.g.device).startswith("cuda") and os.environ.get("COPPERWAY_CORE", "1") != "0" else None
-        # shortcut: the core's kernel has no pair gap; port it to kernels.cu if pair batches get slow
-        if any(j["net"] in self.gap or j["net"] in self.g_track or j["net"] in self.g_via for j in like):
+        batch = BATCH_CORE and hasattr(pc, "costs_batch")  # (this one knows a pair's gap and the via levels)
+        if any((j["net"] in self.gap and not batch) or j["net"] in self.g_track or j["net"] in self.g_via for j in like):
             pc = None  # (nor guides)
         if self.apart is not None and any(j["net"] in self.apart.of for j in like):
             pc = None  # (nor a clearance between two groups of nets)
         if couple and any(self.must[j["net"]] and j["net"] in self.partner for j in like):
             pc = None  # (nor a partner at the pair's own distance: _partner_wide)
         if pc is not None and not (couple and any(self._has_copper(self._lead.get(j["net"], -1)) for j in like)) \
-                and not any(j.get("via_level") or j.get("fat") is not None for j in like):  # (the core knows neither)
-            if BATCH_CORE and hasattr(pc, "costs_batch"):  # (it writes every cell)
+                and not any((j.get("via_level") and not batch) or j.get("fat") is not None for j in like):
+            if batch:  # (it writes every cell)
                 return self._costs_core(pc, jobs, torch.empty((B, L, Hb, Wb), device=self.dev), torch.empty((B, Hb, Wb), device=self.dev), pres, hard)
             return self._costs_core(pc, jobs, torch.full((B, L, Hb, Wb), INF, device=self.dev), torch.full((B, Hb, Wb), INF, device=self.dev),
                                     pres, hard)  # (the pair band stays here: _couple only)
@@ -1584,7 +1594,21 @@ class Router:
         """_costs_core with one call of the core: one copy to the card, and no small steps of torch."""
         g, (B, L, Hb, Wb) = self.g, C.shape
         no = [n[:, 0] * Wb + n[:, 1] + b * Hb * Wb for b, j in enumerate(jobs) if (n := self._same_net_cells(j)) is not None]
-        host = np.concatenate([rows.ravel(), *no]).astype(np.int32)  # (beside another connection's via of our net: no via)
+        maps = np.array([g.owner_vs[j.get("via_level", 0)].data_ptr() for j in jobs], np.int64)
+        rows[:, 9] = rows[:, 7] + [self._via_cells(j) for j in jobs]
+        parts, pairs = [maps.view(np.int32), rows.ravel(), *no], []  # (beside another connection's via of our net: no via)
+        n_no, words = sum(len(n) for n in no), sum(len(x) for x in parts)
+        for b, j in enumerate(jobs):  # the gap of a pair: _near_partner in _others
+            partner, R = self.gap.get(j["net"], (None, 0.0))
+            if partner is None or (P := self._partner_cells(partner, j["win"], int(math.ceil(R)))) is None:
+                continue
+            off, P = _disk_offsets_np(R), P - np.array([0, j["win"][0], j["win"][2]])
+            pairs.append((b, int(rows[b, 7]), words, len(P), words + P.size, len(off), self._pair_pads(j["net"]).data_ptr()))
+            parts += [P.ravel(), off.ravel()]
+            words += P.size + off.size
+            rows[b, 7] = 0  # (pair_grow has done it)
+        host = np.concatenate(parts).astype(np.int32)
+        near = torch.empty((B, L, Hb, Wb), device=self.dev) if pairs else None
         dev = torch.empty(len(host), dtype=torch.int32, device=self.dev)
         feet = [(b, *(x.contiguous() for x in self.foot[j["net"]][:2])) for b, j in enumerate(jobs) if j["net"] in self.foot]
         own = [(b, t.data_ptr(), len(t), v.data_ptr(), len(v)) for b, t, v in feet]
@@ -1596,8 +1620,8 @@ class Router:
                 if self.must[j["net"]]:
                     i0, i1, j0, j1 = j["win"]
                     Z[b, :i1 - i0, :j1 - j0] = self._escape(j["net"])[i0:i1, j0:j1]
-        pc.costs_batch(host.ctypes.data, dev.data_ptr(), B, len(host) - rows.size, own, occ_t.data_ptr(), occ_v.data_ptr(), O.data_ptr(),
-                       Ov.data_ptr(), self.hist.data_ptr(), lc.data_ptr(), g.owner_t.data_ptr(), g.owner_n.data_ptr(), g.owner_v.data_ptr(),
+        pc.costs_batch(host.ctypes.data, len(host), dev.data_ptr(), B, n_no, own, pairs, 0 if near is None else near.data_ptr(), occ_t.data_ptr(), occ_v.data_ptr(), O.data_ptr(),
+                       Ov.data_ptr(), self.hist.data_ptr(), lc.data_ptr(), g.owner_t.data_ptr(), g.owner_n.data_ptr(),
                        g.tht.data_ptr(), 0 if Z is None else Z.data_ptr(), C.data_ptr(), CV.data_ptr(), L, g.H, g.W, Hb, Wb, float(pres),
                        float(self.via_cost), bool(hard), g.owner_t.dtype == torch.int16, torch.cuda.current_stream().cuda_stream)
         self._ban_vias(jobs, CV)

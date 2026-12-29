@@ -1687,6 +1687,7 @@ def test_near_partner_is_the_disk_around_each_cell_of_the_partner():
         walks = [np.stack([rng.integers(0, 3, 200), rng.integers(0, 90, 200), rng.integers(0, 110, 200)], 1) for _ in range(2)]
         me = SimpleNamespace(g=SimpleNamespace(L=3, H=90, W=110), dev=torch.device("cpu"), gap={5: (7, R)},
                              by_net={7: [{"path": walks[0]}, {"path": None}, {"path": walks[1]}]})
+        me._partner_cells = lambda *a, me=me: route.Router._partner_cells(me, *a)
         full = torch.zeros((3, 90, 110))
         for w in walks:
             full[w[:, 0], w[:, 1], w[:, 2]] = 1.0

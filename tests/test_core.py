@@ -62,7 +62,8 @@ def test_rust_core_matches_triton(shape):
 
 @pytest.mark.parametrize("hard", [False, True])
 @pytest.mark.parametrize("classes", [False, True])
-def test_rust_costs_match_torch(monkeypatch, tmp_path, hard, classes):
+@pytest.mark.parametrize("pairs", [False, True])
+def test_rust_costs_match_torch(monkeypatch, tmp_path, hard, classes, pairs):
     # a real board a few rounds in (occupancy, history, footprints, wide power nets): every batch's cost maps equal
     from pathlib import Path
 
@@ -85,6 +86,13 @@ def test_rust_costs_match_torch(monkeypatch, tmp_path, hard, classes):
     assert any(r.extra[j["net"]] for j in jobs), "the fixture should exercise a wider net"
     if classes:
         assert any(r.must[j["net"]] for j in jobs) and any(r.vgrow)
+    if pairs:  # nets with the gap of a pair, and vias of another level
+        ks = sorted({j["net"] for j in jobs})
+        for a, c in list(zip(ks[::3], ks[1::3])):
+            r.gap[a], r.gap[c] = (c, 4.3), (a, 4.3)
+            r.b.rules.pair_gap[r.b.nets[a]] = r.b.rules.pair_gap[r.b.nets[c]] = 0.3
+        for n, j in enumerate(jobs):
+            j["via_level"] = n % 3
     for n in range(0, len(jobs), 7):
         batch = jobs[n:n + 7]
         monkeypatch.setenv("COPPERWAY_CORE", "0")

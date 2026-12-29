@@ -41,9 +41,9 @@ The [check](same_paths.py) does each batch of a real run in both ways, for 150 s
 
 The answers are the same, so [the protocol](../../BENCHMARK_PROTOCOL.md#before-a-push-that-changes-routes) asks for no comparison of boards.
 
-## What is next
+## The second part: smaller vias and pairs with a gap
 
-The core cannot make the costs of each batch. The others still use the small steps of PyTorch. A count over 100 s of each board shows where that time goes:
+After the first part, the core could not make the costs of each batch. The others still used the small steps of PyTorch. A count over 100 s of each board:
 
 | Board | Costs in the core | Smaller vias (via level) | Pairs with a gap or beside their partner |
 |---|---|---|---|
@@ -51,4 +51,12 @@ The core cannot make the costs of each batch. The others still use the small ste
 | `zynq-som-pinguz` | 9007 batches, 1.3 ms each | 390 batches, 7.3 ms each | 218 batches, 11 ms each |
 | `cm4-baseboard` | 1770 batches, 1.1 ms each | 7 batches, 4.0 ms each | 1775 batches, 11 ms each |
 
-So the next step is the smaller vias and the pair gap in the core. On `cm4-baseboard`, 19 s of the 21 s for costs are in batches with pairs.
+The core now does the smaller vias and the pairs with a gap too (`pair_grow` and `pair_near` in `kernels.cu`). The same check, 100 s on each board, against the version without batch calls:
+
+| Board | Costs that differ | Paths that differ | Costs, old to new |
+|---|---|---|---|
+| `cm4-baseboard` | 0 of 1589 | 0 of 6320 | 6.97 to 2.74 ms |
+| `ottercast-audio-v2` | 0 of 4648 | 0 of 8395 | 2.77 to 1.42 ms |
+| `zynq-som-pinguz` | 0 of 3430 | 0 of 10 187 | 2.74 to 1.39 ms |
+
+These batches still use the small steps: guides, widened tracks, a clearance between two groups of nets, and the second net of a pair beside its partner.
