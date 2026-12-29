@@ -106,3 +106,16 @@ After a search, the core read the results and then each path, with one wait for 
 | `zynq-som-pinguz` | 0 of 4445 | 5.17 to 4.96 ms |
 
 We also tried to ask the card less often if the search is ready. The host asks after 8 passes and then after each 4. Six other settings, up to 16 and 16, gave the same time within 3 % on two boards, so this stays as it is.
+
+## Later: the cells beside other vias
+
+A via may not stand too close to another via of the same net. Python made the list of these cells for each connection while the card had no work. Now the card finds them (`near_vias`), and Python looks for the vias near a connection once for each batch, not twice. A [check](same_near_vias.py) made the costs of each batch of a real run in both ways, for 30 s on each board:
+
+| Board | Batches | Costs that differ | Time per batch |
+|---|---|---|---|
+| `ottercast-audio-v2` | 2470 | 0 | 2.00 to 0.93 ms |
+| `zynq-som-pinguz` | 2004 | 0 | 2.22 to 1.46 ms |
+| `cm4-baseboard` | 899 | 0 | 2.73 to 2.47 ms |
+| `pocketmage-v36-keyboard` | 3526 | 0 | 0.60 to 0.54 ms |
+
+Two boards ran at the same time on one card, so these times are only for a comparison between the two ways.

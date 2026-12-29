@@ -668,6 +668,15 @@ extern "C" __global__ void no_via(const int *at, long long n, float *CV) {
     if (e < n) CV[at[e]] = INF;
 }
 
+// No via at the m offsets `off` around each of the n vias `at` (job, row and column in its window; a via can lie outside it).
+extern "C" __global__ void near_via(const int *jobs, const int *at, const int *off, long long n, long long m, int Hb, int Wb, float *CV) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= n * m) return;
+    const int *a = at + 3 * (e / m), *o = off + 2 * (e % m), *jb = jobs + 10 * a[0];
+    const int i = a[1] + o[0], j = a[2] + o[1];
+    if (i >= 0 && i < jb[2] && j >= 0 && j < jb[3]) CV[((long long)a[0] * Hb + i) * Wb + j] = INF;
+}
+
 // Before the passes: every distance is infinite, and box[4] of each job is its least cost of a step. Grid: (ceil(cells / 65536), jobs), 256 threads.
 extern "C" __global__ void tile_start(const float *C, float *D, float *box, long long cells) {
     __shared__ float M[256];

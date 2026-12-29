@@ -247,6 +247,8 @@ class Router:
             else:
                 print("note: " + note, file=sys.stderr)
 
+    _near_now: dict | None = None  # (id of a connection -> _near_vias, during _search_live)
+
     def __init__(self, b: bmod.Board, pitch: float, device: str, guides: dict | None = None):
         if str(device).startswith("xpu"):
             from . import xpu_compat  # (stock XPU nonzero / boolean indexing / unique are wrong on some stacks)
@@ -1440,10 +1442,14 @@ class Router:
     def _search_live(self, live, batch, pres, hard, couple, settle) -> int:
         """The costs and the search of one batch of connections. Returns how many found a path."""
         t0 = time.monotonic()
-        keys = [self._blocked_key(j) for j in live]  # (before any path of this batch changes)
-        # the batch's tensor size and cost path as with all its connections, and after a skip the relaxation
-        # runs to its fixed point, as the failing search held it there: the others get the same paths
-        C, CV = self._costs(live, pres, hard, couple, like=batch)
+        self._near_now = {}  # (the keys and the costs ask for the same vias, and no path changes between them)
+        try:
+            keys = [self._blocked_key(j) for j in live]  # (before any path of this batch changes)
+            # the batch's tensor size and cost path as with all its connections, and after a skip the relaxation
+            # runs to its fixed point, as the failing search held it there: the others get the same paths
+            C, CV = self._costs(live, pres, hard, couple, like=batch)
+        finally:
+            self._near_now = None
         t1 = time.monotonic()
         res = search(self.g, live, C, CV, settle=settle)
         self.prof["costs_s"] += t1 - t0
@@ -1622,12 +1628,17 @@ class Router:
 
     def _near_vias(self, j) -> np.ndarray:
         """The vias (n, 3) of the other connections of j's net whose hole disc reaches j's window."""
+        if self._near_now is not None and id(j) in self._near_now:
+            return self._near_now[id(j)]
         i0, i1, j0, j1 = j["win"]
         V, own = self._net_vias(j["net"])
         v = V[own != next(n for n, o in enumerate(self.by_net[j["net"]]) if o is j)] if len(V) else V
         off = self._holes(j["net"])[0]
         r = int(np.abs(off).max()) if len(off) else 0
-        return v[(v[:, 1] >= i0 - r) & (v[:, 1] < i1 + r) & (v[:, 2] >= j0 - r) & (v[:, 2] < j1 + r)] if len(v) else v
+        v = v[(v[:, 1] >= i0 - r) & (v[:, 1] < i1 + r) & (v[:, 2] >= j0 - r) & (v[:, 2] < j1 + r)] if len(v) else v
+        if self._near_now is not None:
+            self._near_now[id(j)] = v
+        return v
 
     def _blocked_key(self, j) -> tuple:
         """Everything that decides which cells j's search may pass: its window, its via raster, its terminals, and
@@ -1657,10 +1668,12 @@ class Router:
     def _costs_batch(self, pc, jobs, rows, occ_t, occ_v, C, CV, pres: float, hard: bool):
         """_costs_core with one call of the core: one copy to the card, and no small steps of torch."""
         g, (B, L, Hb, Wb) = self.g, C.shape
-        no = [n[:, 0] * Wb + n[:, 1] + b * Hb * Wb for b, j in enumerate(jobs) if (n := self._same_net_cells(j)) is not None]
+        # beside another connection's via of our net: no via (the core finds the cells; an older core gets them)
+        near_vias = hasattr(pc, "near_vias")
+        no = [] if near_vias else [n[:, 0] * Wb + n[:, 1] + b * Hb * Wb for b, j in enumerate(jobs) if (n := self._same_net_cells(j)) is not None]
         maps = np.array([g.owner_vs[j.get("via_level", 0)].data_ptr() for j in jobs], np.int64)
         rows[:, 9] = rows[:, 7] + [self._via_cells(j) for j in jobs]
-        parts, pairs = [maps.view(np.int32), rows.ravel(), *no], []  # (beside another connection's via of our net: no via)
+        parts, pairs = [maps.view(np.int32), rows.ravel(), *no], []
         n_no, words = sum(len(n) for n in no), sum(len(x) for x in parts)
         for b, j in enumerate(jobs):  # the gap of a pair: _near_partner in _others
             partner, R = self.gap.get(j["net"], (None, 0.0))
@@ -1671,6 +1684,17 @@ class Router:
             parts += [P.ravel(), off.ravel()]
             words += P.size + off.size
             rows[b, 7] = 0  # (pair_grow has done it)
+        holes, lists = {}, []  # (one table of offsets for each size of hole)
+        for b, j in enumerate(jobs) if near_vias else ():
+            if len(v := self._near_vias(j)):
+                off, v = self._holes(j["net"])[0], v - (0, j["win"][0], j["win"][2])
+                v[:, 0] = b
+                holes.setdefault(id(off), (off, []))[1].append(v)
+        for off, vs in holes.values():
+            v = np.concatenate(vs)
+            lists.append((words, len(v), words + v.size, len(off)))
+            parts += [v.ravel(), off.ravel()]
+            words += v.size + off.size
         host = np.concatenate(parts).astype(np.int32)
         near = torch.empty((B, L, Hb, Wb), device=self.dev) if pairs else None
         dev = torch.empty(len(host), dtype=torch.int32, device=self.dev)
@@ -1688,6 +1712,8 @@ class Router:
                        Ov.data_ptr(), self.hist.data_ptr(), lc.data_ptr(), g.owner_t.data_ptr(), g.owner_n.data_ptr(),
                        g.tht.data_ptr(), 0 if Z is None else Z.data_ptr(), C.data_ptr(), CV.data_ptr(), L, g.H, g.W, Hb, Wb, float(pres),
                        float(self.via_cost), bool(hard), g.owner_t.dtype == torch.int16, torch.cuda.current_stream().cuda_stream)
+        if lists:
+            pc.near_vias(dev.data_ptr(), B, lists, Hb, Wb, CV.data_ptr(), torch.cuda.current_stream().cuda_stream)
         self._ban_vias(jobs, CV)
         return C, CV
 

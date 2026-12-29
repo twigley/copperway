@@ -90,6 +90,7 @@ struct Batch {
     pair_grow: Function,
     pair_near: Function,
     no_via: Function,
+    near_via: Function,
     start: Function,
     source: Function,
     pick: Function,
@@ -118,7 +119,7 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
     };
     let batch = match &driver {
         Driver::Cuda(_) => Some(Batch { counts: func("window_counts")?, own_out: func("own_out")?,
-                                        pair_grow: func("pair_grow")?, pair_near: func("pair_near")?, no_via: func("no_via")?, start: func("tile_start")?,
+                                        pair_grow: func("pair_grow")?, pair_near: func("pair_near")?, no_via: func("no_via")?, near_via: func("near_via")?, start: func("tile_start")?,
                                         source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")?, wipe: func("foot_wipe")?,
                                         bound: func("tile_bound")?, slack: func("tile_slack")?, pack: func("tile_pack")? }),
         Driver::Hip(_) => None,
@@ -424,6 +425,20 @@ fn costs_batch(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
     foot_launch(c, f.no_via, n_no, stream, args!(at, n, cvv))
 }
 
+/// After costs_batch, with the words it copied to dev: no via near these other vias of the same net. b as there; lists: (word where the vias
+/// start, how many, word where the offsets start, how many) for each size of hole (kernels.cu near_via). Nvidia only.
+#[pyfunction]
+fn near_vias(dev: u64, b: i64, lists: Vec<(i64, i64, i64, i64)>, hb: i32, wb: i32, cv: u64, stream: u64) -> PyResult<()> {
+    let c = core()?;
+    let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
+    for (at, n, off, m) in lists {
+        let (mut jb, mut a, mut o, mut n_, mut m_, mut h, mut w, mut v) =
+            (dev + 8 * b as u64, dev + 4 * at as u64, dev + 4 * off as u64, n, m, hb, wb, cv);
+        foot_launch(c, f.near_via, n * m, stream, args!(jb, a, o, n_, m_, h, w, v))?;
+    }
+    Ok(())
+}
+
 /// The search of a batch in one call: relax_tiles, with what comes before it and the walk back after it. Nvidia only. host: `words` 8-byte words,
 /// copied to dev: tgt (B, T) int64 (relax_tiles), head (4, B) int64 (kernels.cu tile_ends; its first row holds inf x 2^32), src (n_src,) int64
 /// flat cells of the whole batch, old (n_old,) int64 the same for the paths that jobs have now (kernels.cu tile_bound), state (5,) int32 zeros,
@@ -604,6 +619,7 @@ fn pcbroute_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(relax_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(costs, m)?)?;
     m.add_function(wrap_pyfunction!(costs_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(near_vias, m)?)?;
     m.add_function(wrap_pyfunction!(search_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(foot_mark, m)?)?;
     m.add_function(wrap_pyfunction!(foot_count, m)?)?;
