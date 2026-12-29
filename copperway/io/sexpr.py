@@ -5,6 +5,8 @@ Used for the KiCad 10 -> 9 down-conversion and for splicing routed copper back i
 """
 from __future__ import annotations
 
+import contextlib
+import gc
 import re
 
 _TOK = re.compile(r'\(|\)|"(?:[^"\\]|\\.)*"|[^\s()"]+')
@@ -27,11 +29,44 @@ class Node(list):
         return None
 
 
+_SHARED: dict | None = None  # text -> its tree, inside sharing(); (path, text) -> its board (router/board.py load)
+
+
+@contextlib.contextmanager
+def sharing():
+    """Inside it, parse() gives the same tree for the same text: for a stage that reads a board many times and changes no tree."""
+    global _SHARED
+    before, _SHARED = _SHARED, {} if _SHARED is None else _SHARED
+    try:
+        yield
+    finally:
+        _SHARED = before
+
+
+def shared() -> dict | None:
+    """What sharing() keeps, or None outside it."""
+    return _SHARED
+
+
 def parse(text: str) -> Node:
+    if _SHARED is not None and text in _SHARED:
+        return _SHARED[text]
+    on = gc.isenabled()
+    gc.disable()  # (a tree has no cycles, and each pass of the collector looks at all its nodes: half of the time on a large board)
+    try:
+        root = _parse(text)
+    finally:
+        if on:
+            gc.enable()
+    if _SHARED is not None:
+        _SHARED[text] = root
+    return root
+
+
+def _parse(text: str) -> Node:
     stack: list[Node] = []
     root: Node | None = None
-    for m in _TOK.finditer(text):
-        t = m.group(0)
+    for t in _TOK.findall(text):
         if t == "(":
             n = Node()
             if stack:

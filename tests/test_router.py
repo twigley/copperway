@@ -1709,3 +1709,20 @@ def test_kept_distances_of_a_custom_pad_are_those_of_a_new_window():
         sl, px, py = g._window(pad.x - ext, pad.y - ext, pad.x + ext, pad.y + ext)
         got_sl, got = g._sdf(pad, R)
         assert got_sl == sl and np.array_equal(got, gridmod.pad_dist(pad, px, py))
+
+
+def test_a_stage_that_only_reads_boards_reads_each_file_once(tmp_path):
+    from pathlib import Path
+
+    from copperway.io import sexpr
+    src = Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb"
+    one = tmp_path / src.name
+    one.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    assert bmod.load(one) is not bmod.load(one)
+    with sexpr.sharing():
+        b = bmod.load(one)
+        assert bmod.load(one) is b and bmod.load(one, keep="all") is not b
+        assert sexpr.parse("(a (b 1))") is sexpr.parse("(a (b 1))")
+        one.write_text(one.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        assert bmod.load(one) is not b  # (the file changed)
+    assert sexpr.shared() is None and bmod.load(one) is not bmod.load(one)

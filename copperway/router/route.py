@@ -16,6 +16,7 @@ through vias only; pours are refilled by KiCad, inner planes reached by a via pe
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import json
 import math
@@ -3795,9 +3796,9 @@ def _run(a) -> int:
     a.out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=a.out.parent, prefix=".route-", ignore_cleanup_errors=True) as td:
         staged = Path(td) / a.board.name
-        with progress_mod.run(a.budget) as progress:
+        with progress_mod.run(a.budget) as progress, contextlib.ExitStack() as stage:
             try:
-                rep = _route_board(a, staged, progress)
+                rep = _route_board(a, staged, progress, stage)
             except (rules_file.RulesFileError, guides_mod.GuidesError, chosen_mod.NetsError, NeedsMoreMemory) as e:
                 print(f"copperway: {e}", file=sys.stderr)
                 return 1
@@ -3884,7 +3885,7 @@ def _load(a, progress):
     return b, r, guide, name, t_grid
 
 
-def _route_board(a, dst: Path, progress) -> dict:
+def _route_board(a, dst: Path, progress, stage: contextlib.ExitStack) -> dict:
     t0 = time.monotonic()
     with stop.interruptible():  # no track yet: a stop ends the run here
         b, r, guide, name, t_grid = _load(a, progress)
@@ -4006,6 +4007,7 @@ def _route_board(a, dst: Path, progress) -> dict:
             q["length_ratio"] = round(q["length_mm"] / max(d0["length_mm"], 1e-9), 2) if d0["length_mm"] else None
         rep["segments"] = len(segs)
         progress.stage("checking", "measuring the new board")
+        stage.enter_context(sexpr.sharing())  # from here on, the boards are only read: each file once
         new, routing = (Counter(v.get("type") for v in x) for x in drc_new_and_routing(d.errors, was, ids))
         rep["kicad_drc"] = {"version": d.kicad_version, "unconnected": len(d.unconnected), "errors": len(d.errors), "by_type": d.by_type(),
                             "unconnected_capped": d.unconnected_capped,  # KiCad stops at 499: "at least"

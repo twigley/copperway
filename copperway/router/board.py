@@ -827,6 +827,16 @@ def load(path: Path, fab: str | None = None, keep: str | None = None, rules_file
     of the other nets is then kept, whatever `keep` says."""
     path = Path(path)
     text = path.read_text(encoding="utf-8")
+    kept = sexpr.shared() if (fab, keep, rules_file, copper_rules, *only, *skip) == (None, None, None, "off") else None
+    if kept is None:
+        return _load(path, text, fab, keep, rules_file, rules_name, copper_rules, only, skip)
+    if (path, text) not in kept:  # (a stage that only reads boards: sexpr.sharing)
+        kept[path, text] = _load(path, text)
+    return kept[path, text]
+
+
+def _load(path: Path, text: str, fab: str | None = None, keep: str | None = None, rules_file: dict | None = None,
+          rules_name: str = "rules file", copper_rules: str = "off", only=(), skip=()) -> Board:
     root = sexpr.parse(text)
     copper = [sexpr.unquote(c[1]) for c in root.child("layers").children() if len(c) > 1 and sexpr.unquote(c[1]).endswith(".Cu")]
     copper = [copper[0]] + sorted(copper[1:-1], key=lambda s: int(s[2:-3])) + [copper[-1]] if len(copper) > 2 else copper

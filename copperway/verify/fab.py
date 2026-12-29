@@ -102,7 +102,8 @@ def _nearest_pair(P, S, rows=CHUNK, cap=math.inf):
     problem that is too big for blocks then returns (inf, 0, 0) when no pair is within cap."""
     if len(P) * len(S) <= rows:
         return _nearest_pair_blocks(P, S, rows)
-    ub = cKDTree(_sample(S)[0]).query(P)[0].min()  # (a point on a segment is never nearer than the segment)
+    far = cap * (1 + 1e-9) + 1e-9  # (inf for the points beyond it: a look at all 500000 points of a pour took 10 s)
+    ub = cKDTree(_sample(S)[0]).query(P, distance_upper_bound=far)[0].min()  # (a point on a segment is never nearer than the segment)
     reach = min(ub, cap) * (1 + 1e-9) + 1e-9
     half = np.hypot(S[:, 2] - S[:, 0], S[:, 3] - S[:, 1]) / 2
     found = cKDTree(P).query_ball_point((S[:, :2] + S[:, 2:]) / 2, reach + half + 1e-9)  # (a superset of the pairs within reach)
