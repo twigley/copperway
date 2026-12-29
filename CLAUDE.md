@@ -35,6 +35,8 @@ do not commit them.
 - For a change of the router, also do the steps in
   [Before a push that changes routes](docs/design/BENCHMARK_PROTOCOL.md#before-a-push-that-changes-routes). Push only if
   they do not show a worse result. If they do, stop and report the numbers.
+- Use the smallest check that answers the question. A change that gives the same answers in less time needs no comparison of
+  boards: show that the old and the new step agree on each call of a real run.
 - Ask before a release.
 - Write "fixed" only after the case that failed passes.
 

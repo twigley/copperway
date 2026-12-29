@@ -53,6 +53,18 @@ One run of each version is not evidence. A run repeats closely, so three equal r
 of the router moves the result of a dense board, by chance, up or down. [How much the result of a dense board
 varies](ROUTER_VARIATION.md) has the numbers.
 
+**Choose the smallest check that answers the question:**
+
+| The change | The check |
+|---|---|
+| The same answers in less time | The old and the new step agree on each call of a real run, on a board that uses the step. No comparison of boards |
+| Paths of equal cost can differ, but the rules of the search stay | The costs agree on each call, and each path costs the same. Then one order on each of the four boards below |
+| Another way to decide or to search | All the steps below, with five orders |
+
+Leave out the boards that never use the changed step. They only add chance.
+
+For the last kind of change:
+
 1. Run the tests. `tests/test_compare_versions.py` has stored stages of two small boards. If it fails, the routes changed.
    If it passes, the change can still act on boards with other rules, so do step 2 for each change of the router.
 2. Unpack both versions, with the compiled core in `site`, and compare the stages. It takes about one minute for each
