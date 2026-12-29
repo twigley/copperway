@@ -41,4 +41,4 @@ The first negotiation comes to a standstill, and the limit ends it. The router t
 Without the limit, orders 1 and 2 used all their time in the first negotiation. They got to 13 and 14 conflicts.
 
 The router has a rule for a standstill: no new best for 100 rounds, or for twice the rounds that the best took, whichever is more. One small gain at round 1300 thus permits 2600 more rounds.
-A shorter wait is the next idea ([the issue has the rule](https://github.com/twigley/copperway/issues/84)).
+A [shorter wait](../standstill/README.md) came from this and is added.

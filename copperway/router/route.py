@@ -142,6 +142,7 @@ SPARE_MISSES = 12  # tries in a row without a gain before that ends
 SPARE_LEARN = 0.4  # what a path that rips others adds to the cost of its cells, for the next tries
 SPARE_TIDY = 1.5  # it leaves this many times as long as the clean-up passes took, for the same passes on its result
 PATIENCE = 100  # negotiation rounds without a new best before it stops (at least; see run)
+STANDSTILL = 300  # the longest such wait with more than NUDGE_MAX conflicts left: a new negotiation does better (#84)
 KICAD_S = 120.0  # all calls of KiCad's DRC share as long as the budget, at least this many seconds (`needed`: a check may get more)
 REPAIR_S = 60.0  # seconds after which no new repair of what KiCad's DRC finds starts, once each kind had a turn
 # a pair split across layers (not coupled at all) re-routed onto its partner's layer is kept up to this x its old
@@ -1912,7 +1913,10 @@ class Router:
                 # stalled: no new best for max(100, twice the rounds the best took). Progress comes in steps with
                 # long flat stretches (the dual ESC board: 127 rounds from 5 left to 3, 0 at round 256), so the
                 # patience grows with the run; what never improves is left to legalisation, not the whole budget
-                if it - best_at > (PATIENCE if nudged else max(PATIENCE, 2 * best_at)):
+                patience = PATIENCE if nudged else max(PATIENCE, 2 * best_at)
+                if best > NUDGE_MAX and time.monotonic() - t0 < budget_s * RETRY_BEFORE:
+                    patience = min(patience, STANDSTILL)  # many left, and time to negotiate again from a legal state
+                if it - best_at > patience:
                     if nudged or best > NUDGE_MAX:
                         break
                     # a few conflicts stuck in one pattern (buspirate, faderbuddy, kicad-keyboard, mushak: 2-4 left for
