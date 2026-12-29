@@ -56,5 +56,4 @@ smaller. Measure a change of the search in the full loop before you give a numbe
 
 ## What is next
 
-The footprint updates (the cells that a net fills) are now a large part of the time ([issue 78](https://github.com/twigley/copperway/issues/78)). A
-[search in tiles](https://github.com/twigley/copperway/issues/77) needs that change first.
+The footprint updates (the cells that a net fills) were then a large part of the time. They are now [in the core](../core_footprints/README.md), and the [search in tiles](../tiles/README.md) came after them.

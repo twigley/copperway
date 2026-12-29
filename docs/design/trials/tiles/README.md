@@ -1,7 +1,7 @@
 # Trial: the search in tiles
 
-Status: **passes its trials, but not added** (2026-12-28). The search is about 2 times faster, and most dense boards close more connections. `moteus-r5` failed at first and passes in a [second run](#the-second-run-of-moteus-r5).
-The code waits for [a last comparison](#before-the-code-goes-on-main). For developers.
+Status: **added** (2026-12-29). The search is about 2 times faster, and most dense boards close more connections. `moteus-r5` failed at first and passes in a [second run](#the-second-run-of-moteus-r5).
+It also passes [the last comparison](#the-last-comparison) before `main`. For developers.
 
 **The question.** Cut the search window into tiles of 32 x 32 cells. The graphics card copies a tile into its fast memory, relaxes it there and writes it back. A tile runs again only when something changed at
 its side. Does the router close more connections in the same time? ([Issue 77](https://github.com/twigley/copperway/issues/77))
@@ -62,8 +62,30 @@ A fault in the router is a probable cause, and its fix is now in both versions.
 
 **It passes.** No run lost the card. We ran only the board that had failed, not all 14 again. The rows are in [rows_moteus.jsonl](rows_moteus.jsonl).
 
-## Before the code goes on `main`
+## The last comparison
 
-Do [the comparison that each router change needs](../../BENCHMARK_PROTOCOL.md#before-a-push-that-changes-routes).
+This is [the comparison that each router change needs](../../BENCHMARK_PROTOCOL.md#before-a-push-that-changes-routes). Both versions have all the other changes on `main`. The card is the same laptop card (8 GB), with 300 s for each run.
 
-The code is not in the repository.
+**The rule, written before the runs:**
+
+1. The core tests pass on the card.
+2. The total of open connections does not rise.
+3. No board gets worse by more than the larger of 0.5 and the range of the old version, in open connections or in routing errors.
+4. No run with tiles loses the card.
+
+| Board | Open, old, 5 orders | Open, tiles, 5 orders | Mean | Routing errors, old | Routing errors, tiles |
+|---|---|---|---|---|---|
+| `cm4-baseboard` | 31, 24, 26, 34, 37 | 15, 14, 11, 15, 15 | 30.4 to 14.0 | 0 | 0 |
+| `ottercast-audio-v2` | 35, 32, 29, 31, 29 | 24, 27, 23, 21, 27 | 31.2 to 24.4 | 0 | 0 |
+| `pocketmage-v36-keyboard` | 8, 8, 9, 10, 9 | 9, 10, 8, 11, 7 | 8.8 to 9.0 | 18 in each run | 18, 17, 18, 18, 18 |
+| `zynq-som-pinguz` | 44, 38, 34, 42, 33 | 26, 42, 33, 43, 33 | 38.2 to 35.4 | 0 | 0 |
+
+**It passes.** The total goes from 108.6 to 82.8 open connections (-23.8 %). In the same time, the three boards that gain do 1.4 to 1.6 times as many batches.
+`pocketmage-v36-keyboard` does not gain. The gain on `zynq-som-pinguz` comes mostly from one order. The rows are in [rows_main.jsonl](rows_main.jsonl).
+
+## The code
+
+- The search is `tile_relax` in `rust/pcbroute-core/src/kernels.cu`. `_tiles` in `copperway/router/grid.py` calls it.
+- It runs only on Nvidia cards with the compiled core. AMD cards and the other devices keep their old search.
+- An older core package does not have it. Then the router uses the old search.
+- `COPPERWAY_TILES=0` turns it off.
