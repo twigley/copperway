@@ -291,7 +291,7 @@ __device__ __forceinline__ bool owned(const T *o, long long at, int k) {
 }
 
 // The cost maps: C (B, L, Hb, Wb) cost of entering each cell (inf: not allowed), CV (B, Hb, Wb) via cost; cells
-// beyond a job's own window are left as they are (inf). Same arithmetic and order as the torch version.
+// beyond a job's own window get inf. Same arithmetic and order as the torch version.
 template <typename T>
 __device__ void costs_impl(const int *jobs, const float *O, const float *Ov, const float *hist, const float *layer_cost,
                            const T *owner_t, const T *owner_n, const T *owner_v, const T *tht, const unsigned char *Z, float *C, float *CV, int L,
@@ -302,7 +302,11 @@ __device__ void costs_impl(const int *jobs, const float *O, const float *Ov, con
     const int *jb = jobs + b * 10;
     const int i0 = jb[0], j0 = jb[1], h = jb[2], w = jb[3], k = jb[4], ci = jb[5], e = jb[6], d = jb[7], m = jb[8], dv = jb[9];
     const int i = (int)(c / Wb), j = (int)(c % Wb);
-    if (i >= h || j >= w) return;
+    if (i >= h || j >= w) {
+        for (int l = 0; l < L; ++l) C[(b * L + l) * Hb * Wb + c] = INF;
+        CV[b * Hb * Wb + c] = INF;
+        return;
+    }
     const long long HW = (long long)H * W, g = (long long)(i0 + i) * W + (j0 + j);
     const long long ot0 = (long long)ci * L * HW;  // this class's owner maps
     // others' occupancy, widened by r (max over the (2r+1)^2 box inside the window) for a larger clearance, track or via
@@ -597,5 +601,83 @@ extern "C" __global__ void tile_end(int *state) {
     state[4] += 1;
     if (!state[0]) state[3] = 1;
     state[0] = 0;
+}
+#endif
+
+#ifndef AFTER_LOADS  // Nvidia only: one call for all the costs of a batch, and one for its search
+// `others` without the marks: the counts in each window. own_out then takes the net's own footprint out of them.
+extern "C" __global__ void window_counts(const float *occ_t, const float *occ_v, const int *jobs, float *O, float *Ov, int L, int H, int W,
+                                         int Hb, int Wb) {
+    const long long c = (long long)blockIdx.x * blockDim.x + threadIdx.x, b = blockIdx.y;
+    if (c >= (long long)Hb * Wb) return;
+    const int *jb = jobs + b * 10;
+    const int i = (int)(c / Wb), j = (int)(c % Wb);
+    if (i >= jb[2] || j >= jb[3]) return;
+    const long long g = (long long)(jb[0] + i) * W + (jb[1] + j);
+    for (int l = 0; l < L; ++l) O[(b * L + l) * Hb * Wb + c] = occ_t[(long long)l * H * W + g];
+    Ov[b * Hb * Wb + c] = occ_v[g];
+}
+
+// The n footprint cells idx of job b's net: the count without them. A cell that is in the list twice counts once.
+extern "C" __global__ void own_out(const long long *idx, long long n, const int *jobs, const float *occ, float *O, int b, int planes, int H,
+                                   int W, int Hb, int Wb) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x, HW = (long long)H * W;
+    if (e >= n) return;
+    const int *jb = jobs + b * 10;
+    const long long f = idx[e], l = f / HW, rem = f % HW;
+    const int i = (int)(rem / W) - jb[0], j = (int)(rem % W) - jb[1];
+    if (i < 0 || i >= jb[2] || j < 0 || j >= jb[3]) return;
+    O[(((long long)b * planes + l) * Hb + i) * Wb + j] = __fsub_rn(occ[f], 1.0f);
+}
+
+// No via at these cells of CV.
+extern "C" __global__ void no_via(const int *at, long long n, float *CV) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e < n) CV[at[e]] = INF;
+}
+
+// Before the passes: every distance is infinite, and box[4] of each job is its least cost of a step. Grid: (ceil(cells / 65536), jobs), 256 threads.
+extern "C" __global__ void tile_start(const float *C, float *D, float *box, long long cells) {
+    __shared__ float M[256];
+    const int me = threadIdx.x, b = blockIdx.y;
+    float m = INF;
+    for (int r = 0; r < 256; ++r) {
+        const long long k = blockIdx.x * 65536LL + 256 * r + me;
+        if (k >= cells) break;
+        D[b * cells + k] = INF;
+        m = fminf(m, C[b * cells + k]);
+    }
+    M[me] = m;
+    for (int half = 128; half > 0; half >>= 1) {
+        __syncthreads();
+        if (me < half) M[me] = fminf(M[me], M[me + half]);
+    }
+    if (me == 0) atomicMin((int *)(box + 6 * b + 4), __float_as_int(M[0]));
+}
+
+// The sources: distance 0, but a cell that is not passable is no start.
+extern "C" __global__ void tile_source(const long long *src, long long n, const float *C, float *D) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e < n && C[src[e]] < INF) D[src[e]] = 0.0f;
+}
+
+// The target where each path ends: the lowest distance, and of equal ones the first cell. key: the bits of the distance, then the cell.
+extern "C" __global__ void tile_pick(const float *D, const float *CV, const float *box, const long long *tgt, unsigned long long *key,
+                                     long long n, long long T, long long cells, long long HW) {
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const long long b = i / T;
+    float v = D[b * cells + tgt[i]];
+    if (box[6 * b + 5] > 0.0f) v = __fadd_rn(v, CV[b * HW + tgt[i] % HW]);
+    if (v < INF) atomicMin(key + b, ((unsigned long long)__float_as_uint(v) << 32) | (unsigned)tgt[i]);
+}
+
+// head (4 x B): the keys of tile_pick, the first cell of each walk, its length, 1 if it ends at a source. last = 0: before the walk, 1: after it.
+extern "C" __global__ void tile_ends(const float *D, const long long *out, long long *head, long long B, long long cells, long long maxlen,
+                                     int last) {
+    const long long b = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (b >= B) return;
+    if (!last) head[B + b] = head[b] & 0xffffffffLL;
+    else head[3 * B + b] = D[b * cells + out[b * maxlen + head[2 * B + b] - 1]] == 0.0f;
 }
 #endif

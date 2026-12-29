@@ -67,6 +67,7 @@ def test_rust_costs_match_torch(monkeypatch, tmp_path, hard, classes):
     from pathlib import Path
 
     from copperway.router import board as bmod
+    from copperway.router import route
     from copperway.router.route import Router
     src = Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb"
     if classes:  # a user class: a required track width, a larger clearance and a larger via
@@ -89,8 +90,10 @@ def test_rust_costs_match_torch(monkeypatch, tmp_path, hard, classes):
         monkeypatch.setenv("COPPERWAY_CORE", "0")
         Ca, CVa = r._costs(batch, 3.7, hard)
         monkeypatch.setenv("COPPERWAY_CORE", "1")
-        Cb, CVb = r._costs(batch, 3.7, hard)
-        assert torch.equal(Ca, Cb) and torch.equal(CVa, CVb)
+        for one_call in (False, True):
+            monkeypatch.setattr(route, "BATCH_CORE", one_call)
+            Cb, CVb = r._costs(batch, 3.7, hard)
+            assert torch.equal(Ca, Cb) and torch.equal(CVa, CVb), one_call
 
 
 @pytest.mark.skipif(not hasattr(pc, "foot_mark"), reason="needs a pcbroute_core with foot_mark")
@@ -156,11 +159,13 @@ def test_tiles_find_the_lowest_cost(shape, seed, monkeypatch):
         return c + (CV[b, p[-1][1], p[-1][2]].item() if jobs[b]["via_end"] else 0.0)
 
     found = {}
-    for tiles in (False, True):
-        monkeypatch.setattr(gridmod, "TILES", tiles)
+    for tiles in (False, True, "one call"):
+        monkeypatch.setattr(gridmod, "TILES", bool(tiles))
+        monkeypatch.setattr(gridmod, "BATCH", tiles == "one call")
         js = [dict(j) for j in jobs]
         paths = gridmod.search(fake, js, C.clone(), CV.clone(), settle=True)
         found[tiles] = [(cost(b, p), j["unreachable"]) for b, (p, j) in enumerate(zip(paths, js))]
-    for (a, ua), (b, ub) in zip(found[False], found[True]):
-        assert (a is None) == (b is None) and ua == ub
-        assert a is None or b == pytest.approx(a, rel=1e-4)
+    for how in (True, "one call"):
+        for (a, ua), (b, ub) in zip(found[False], found[how]):
+            assert (a is None) == (b is None) and ua == ub, how
+            assert a is None or b == pytest.approx(a, rel=1e-4), how

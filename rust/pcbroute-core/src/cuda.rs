@@ -65,6 +65,22 @@ impl Cuda {
         }
     }
 
+    /// Queue a copy of `n` bytes from the host. The driver has read them when this returns.
+    pub fn write(&self, dst: u64, src: *const c_void, n: usize, stream: u64) -> Result<(), String> {
+        unsafe {
+            ok(cu::cuCtxSetCurrent(self.ctx), "cuCtxSetCurrent")?;
+            ok(cu::cuMemcpyHtoDAsync_v2(dst, src, n, stream as cu::CUstream), "copy to the card")
+        }
+    }
+
+    /// Queue `n` zero bytes.
+    pub fn zero(&self, dst: u64, n: usize, stream: u64) -> Result<(), String> {
+        unsafe {
+            ok(cu::cuCtxSetCurrent(self.ctx), "cuCtxSetCurrent")?;
+            ok(cu::cuMemsetD8Async(dst, 0, n, stream as cu::CUstream), "zeros")
+        }
+    }
+
     /// Copy `n` bytes to the host and wait for everything queued on the stream. The buffer is our own, and an error leaks
     /// it: the driver could still write to it later (as in hip.rs).
     pub fn read(&self, dst: *mut c_void, src: u64, n: usize, stream: u64) -> Result<(), String> {

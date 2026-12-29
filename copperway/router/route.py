@@ -143,6 +143,7 @@ SPARE_MISSES = 12  # tries in a row without a gain before that ends
 SPARE_LEARN = 0.4  # what a path that rips others adds to the cost of its cells, for the next tries
 SPARE_TIDY = 1.5  # it leaves this many times as long as the clean-up passes took, for the same passes on its result
 PATIENCE = 100  # negotiation rounds without a new best before it stops (at least; see run)
+BATCH_CORE = os.environ.get("COPPERWAY_BATCH", "1") != "0"  # the costs of a batch in one call of the compiled core (0: as before)
 STANDSTILL = 300  # the longest such wait with more than NUDGE_MAX conflicts left: a new negotiation does better (#84)
 KICAD_S = 120.0  # all calls of KiCad's DRC share as long as the budget, at least this many seconds (`needed`: a check may get more)
 REPAIR_S = 60.0  # seconds after which no new repair of what KiCad's DRC finds starts, once each kind had a turn
@@ -1122,8 +1123,6 @@ class Router:
         like = like or jobs  # (the batch these jobs came from: its window size, and the same choice of cost path)
         Hb = max(j["win"][1] - j["win"][0] for j in like)
         Wb = max(j["win"][3] - j["win"][2] for j in like)
-        C = torch.full((B, L, Hb, Wb), INF, device=self.dev)
-        CV = torch.full((B, Hb, Wb), INF, device=self.dev)
         pc = _core.load() if str(self.g.device).startswith("cuda") and os.environ.get("COPPERWAY_CORE", "1") != "0" else None
         # shortcut: the core's kernel has no pair gap; port it to kernels.cu if pair batches get slow
         if any(j["net"] in self.gap or j["net"] in self.g_track or j["net"] in self.g_via for j in like):
@@ -1134,7 +1133,12 @@ class Router:
             pc = None  # (nor a partner at the pair's own distance: _partner_wide)
         if pc is not None and not (couple and any(self._has_copper(self._lead.get(j["net"], -1)) for j in like)) \
                 and not any(j.get("via_level") or j.get("fat") is not None for j in like):  # (the core knows neither)
-            return self._costs_core(pc, jobs, C, CV, pres, hard)  # (the pair band stays here: _couple only)
+            if BATCH_CORE and hasattr(pc, "costs_batch"):  # (it writes every cell)
+                return self._costs_core(pc, jobs, torch.empty((B, L, Hb, Wb), device=self.dev), torch.empty((B, Hb, Wb), device=self.dev), pres, hard)
+            return self._costs_core(pc, jobs, torch.full((B, L, Hb, Wb), INF, device=self.dev), torch.full((B, Hb, Wb), INF, device=self.dev),
+                                    pres, hard)  # (the pair band stays here: _couple only)
+        C = torch.full((B, L, Hb, Wb), INF, device=self.dev)
+        CV = torch.full((B, Hb, Wb), INF, device=self.dev)
         for b, j in enumerate(jobs):
             i0, i1, j0, j1 = j["win"]
             h, w, k = i1 - i0, j1 - j0, j["net"]
@@ -1270,6 +1274,8 @@ class Router:
         rows = np.array([(j["win"][0], j["win"][2], j["win"][1] - j["win"][0], j["win"][3] - j["win"][2], j["net"],
                           g.net_cls[j["net"]], self.seek[j["net"]], self.grow[g.net_cls[j["net"]]], self.must[j["net"]],
                           self.grow[g.net_cls[j["net"]]] + self.vgrow[g.net_cls[j["net"]]]) for j in jobs], np.int32)
+        if BATCH_CORE and hasattr(pc, "costs_batch"):
+            return self._costs_batch(pc, jobs, rows, occ_t, occ_v, C, CV, pres, hard)
         jt = torch.as_tensor(rows, device=self.dev)
         own = [(b, self.foot[j["net"]]) for b, j in enumerate(jobs) if j["net"] in self.foot]
 
@@ -1574,7 +1580,35 @@ class Router:
         now = self._blocked_key(j)
         return k[0] == now[0] and k[1] == now[1] and k[2] is now[2] and k[3] is now[3] and k[4] == now[4]
 
+    def _costs_batch(self, pc, jobs, rows, occ_t, occ_v, C, CV, pres: float, hard: bool):
+        """_costs_core with one call of the core: one copy to the card, and no small steps of torch."""
+        g, (B, L, Hb, Wb) = self.g, C.shape
+        no = [n[:, 0] * Wb + n[:, 1] + b * Hb * Wb for b, j in enumerate(jobs) if (n := self._same_net_cells(j)) is not None]
+        host = np.concatenate([rows.ravel(), *no]).astype(np.int32)  # (beside another connection's via of our net: no via)
+        dev = torch.empty(len(host), dtype=torch.int32, device=self.dev)
+        feet = [(b, *(x.contiguous() for x in self.foot[j["net"]][:2])) for b, j in enumerate(jobs) if j["net"] in self.foot]
+        own = [(b, t.data_ptr(), len(t), v.data_ptr(), len(v)) for b, t, v in feet]
+        O, Ov = torch.empty((B, L, Hb, Wb), device=self.dev), torch.empty((B, Hb, Wb), device=self.dev)
+        lc, Z = g.layer_cost.float().contiguous(), None
+        if any(self.must[j["net"]] for j in jobs):  # beside narrow pads (required widths only)
+            Z = torch.zeros((B, Hb, Wb), dtype=torch.uint8, device=self.dev)
+            for b, j in enumerate(jobs):
+                if self.must[j["net"]]:
+                    i0, i1, j0, j1 = j["win"]
+                    Z[b, :i1 - i0, :j1 - j0] = self._escape(j["net"])[i0:i1, j0:j1]
+        pc.costs_batch(host.ctypes.data, dev.data_ptr(), B, len(host) - rows.size, own, occ_t.data_ptr(), occ_v.data_ptr(), O.data_ptr(),
+                       Ov.data_ptr(), self.hist.data_ptr(), lc.data_ptr(), g.owner_t.data_ptr(), g.owner_n.data_ptr(), g.owner_v.data_ptr(),
+                       g.tht.data_ptr(), 0 if Z is None else Z.data_ptr(), C.data_ptr(), CV.data_ptr(), L, g.H, g.W, Hb, Wb, float(pres),
+                       float(self.via_cost), bool(hard), g.owner_t.dtype == torch.int16, torch.cuda.current_stream().cuda_stream)
+        self._ban_vias(jobs, CV)
+        return C, CV
+
     def _same_net_holes(self, j):
+        """_same_net_cells on the device."""
+        c = self._same_net_cells(j)
+        return None if c is None else torch.as_tensor(c, device=self.dev)
+
+    def _same_net_cells(self, j) -> np.ndarray | None:
         """Window cells (i, j) where j's via would sit too close to a via of another connection of its net."""
         i0, i1, j0, j1 = j["win"]
         v = self._near_vias(j)
@@ -1583,7 +1617,7 @@ class Router:
         off = self._holes(j["net"])[0]
         c = (v[:, None, 1:] + off[None]).reshape(-1, 2) - (i0, j0)
         c = c[(c[:, 0] >= 0) & (c[:, 0] < i1 - i0) & (c[:, 1] >= 0) & (c[:, 1] < j1 - j0)]
-        return torch.as_tensor(c, device=self.dev) if len(c) else None
+        return c if len(c) else None
 
     def all_conflicts(self) -> list[np.ndarray]:
         """Per connection: its path / via cells that sit in another net's footprint (our own footprint covers our

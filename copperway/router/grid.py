@@ -720,6 +720,56 @@ def _tiles(D, C, CV, tgt, jobs, max_iter: int) -> int | None:
                           torch.cuda.current_stream().cuda_stream)
 
 
+BATCH = os.environ.get("COPPERWAY_BATCH", "1") != "0"  # the whole search of a batch in one call of the core (0: step by step)
+
+
+def _search_core(C, CV, jobs, srcs, dsts, max_iter: int):
+    """`search` in one call of the Rust core (lib.rs search_tiles): the start, the search in tiles and the walk back. The same paths as
+    step by step. None: not here."""
+    pc = _core.load() if BATCH and TILES and C.is_cuda and os.environ.get("COPPERWAY_CORE", "1") != "0" else None
+    if pc is None or not hasattr(pc, "search_tiles"):
+        return None
+    C, CV = C.contiguous(), CV.contiguous()
+    (B, L, H, W), dev, HW = C.shape, C.device, C.shape[2] * C.shape[3]
+
+    def flat(j, c):
+        return c[:, 0] * HW + (c[:, 1] - j["win"][0]) * W + c[:, 2] - j["win"][2]
+    T, ns = max(len(c) for c in dsts), sum(len(c) for c in srcs)
+    n = B * T + 4 * B + ns
+    host = np.zeros(n + (5 + 7 * B + 1) // 2, np.int64)
+    tgt, small = host[:B * T].reshape(B, T), host[n:].view(np.float32)
+    host[B * T:B * T + B] = 0x7f800000 << 32  # no target yet
+    host[B * T + 4 * B:n] = np.concatenate([flat(j, c) + b * L * HW for b, (j, c) in enumerate(zip(jobs, srcs))])
+    small[5:5 + B] = INF
+    for b, (j, c) in enumerate(zip(jobs, dsts)):
+        f, (i0, _, j0, _) = flat(j, c), j["win"]
+        tgt[b, :len(f)], tgt[b, len(f):] = f, f[0]
+        (_, r0, c0), (_, r1, c1) = j["dst"].min(0), j["dst"].max(0)
+        small[5 + B + 6 * b:11 + B + 6 * b] = r0 - i0, r1 - i0, c0 - j0, c1 - j0, INF, bool(j.get("via_end"))
+    maxlen = 8 * (H + W) * L
+    card = torch.empty(len(host), dtype=torch.int64, device=dev)
+    D, out = torch.empty((B, L, H, W), device=dev), torch.empty((B, maxlen), dtype=torch.int64, device=dev)
+    flags = torch.empty(B * ((H + 31) // 32) * ((W + 31) // 32) * (2 * L + 1), dtype=torch.uint8, device=dev)
+    rounds, head, cells = pc.search_tiles(host.ctypes.data, len(host), card.data_ptr(), D.data_ptr(), C.data_ptr(), CV.data_ptr(), flags.data_ptr(),
+                                          out.data_ptr(), B, L, H, W, T, ns, 2, 8, 4, max_iter, maxlen, float(TIE),
+                                          torch.cuda.current_stream().cuda_stream)
+    settled = rounds < max_iter and not (DEADLINE is not None and time.monotonic() > DEADLINE)
+    STATS["relax_iters"] += rounds
+    STATS["batches"] += 1
+    STATS["cells"] += B * L * HW
+    (key, _, n, end), cells = np.frombuffer(head, np.int64).reshape(4, B), np.frombuffer(cells, np.int64)
+    paths, at = [], 0
+    for b, j in enumerate(jobs):
+        reached = (key[b] >> 32) < 0x7f800000
+        j["unreachable"] = settled and not reached
+        if not (reached and end[b]):  # no target reached, or the walk stalled
+            paths.append(None)
+            continue
+        paths.append(_path(cells[at:at + n[b]], j["win"], HW, W))
+        at += n[b]
+    return paths
+
+
 def _late(it: int) -> bool:
     """Past the run's deadline (checked every 8 rounds): stop relaxing; targets not reached yet come back unrouted
     rather than the search overrunning the user's budget (a slow CPU host ran 100 s searches on a 60 s budget)."""
@@ -751,10 +801,13 @@ def search(grid: Grid, jobs: list[dict], cost_t: torch.Tensor, cost_v: torch.Ten
     Hb, Wb = cost_t.shape[-2:]  # (at least the largest window: route_batch may size it for a larger batch)
     C = cost_t  # (B, L, Hb, Wb)
     CV = cost_v  # (B, Hb, Wb)
+    srcs, dsts = ([_in_window(j, key) for j in jobs] for key in ("src", "dst"))
+    max_iter = max_iter or 4 * (Hb + Wb) * L
+    if (paths := _search_core(C, CV, jobs, srcs, dsts, max_iter)) is not None:
+        return paths
     D = torch.full((B, L, Hb, Wb), INF, device=dev)
     tgt = torch.zeros((B, L, Hb, Wb), dtype=torch.bool, device=dev)
     # every job's sources / targets in one transfer each: (b, l, i, j) window-local
-    srcs, dsts = ([_in_window(j, key) for j in jobs] for key in ("src", "dst"))
 
     def local(ends):
         return torch.as_tensor(np.concatenate([np.column_stack([np.full(len(c), b), c[:, 0], c[:, 1] - j["win"][0], c[:, 2] - j["win"][2]])
@@ -763,7 +816,6 @@ def search(grid: Grid, jobs: list[dict], cost_t: torch.Tensor, cost_v: torch.Ten
     D[s[:, 0], s[:, 1], s[:, 2], s[:, 3]] = 0.0
     tgt[t[:, 0], t[:, 1], t[:, 2], t[:, 3]] = True
     D.masked_fill_(~torch.isfinite(C), INF)  # a blocked source is no start (hard routing: a pad cell in another net's footprint)
-    max_iter = max_iter or 4 * (Hb + Wb) * L
     CVb = CV[:, None]
     S = cpu_scan if D.device.type == "cpu" else sweep
     scan = S.available(D)

@@ -44,6 +44,18 @@ impl Driver {
             Driver::Hip(d) => d.read(dst, src, n, stream),
         }
     }
+    fn write(&self, dst: u64, src: u64, n: usize, stream: u64) -> Result<(), String> {
+        match self {
+            Driver::Cuda(d) => d.write(dst, src as *const c_void, n, stream),
+            Driver::Hip(_) => Err("no batch calls on this card".into()),
+        }
+    }
+    fn zero(&self, dst: u64, n: usize, stream: u64) -> Result<(), String> {
+        match self {
+            Driver::Cuda(d) => d.zero(dst, n, stream),
+            Driver::Hip(_) => Err("no batch calls on this card".into()),
+        }
+    }
 }
 
 struct Core {
@@ -60,7 +72,20 @@ struct Core {
     costs: [Function; 2], // owner maps int16, int32
     foot: Option<[Function; 4]>, // foot_mark (owner maps int16, int32), foot_count, foot_clear: Nvidia only
     tiles: Option<[Function; 4]>, // tile_relax, tile_via, tile_best, tile_end: Nvidia only
+    batch: Option<Batch>, // Nvidia only
     arch: String,
+}
+
+/// The kernels of costs_batch and search_tiles.
+#[derive(Clone, Copy)]
+struct Batch {
+    counts: Function,
+    own_out: Function,
+    no_via: Function,
+    start: Function,
+    source: Function,
+    pick: Function,
+    ends: Function,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
 unsafe impl Send for Core {}
@@ -79,7 +104,12 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
         Driver::Cuda(_) => Some([func("tile_relax")?, func("tile_via")?, func("tile_best")?, func("tile_end")?]),
         Driver::Hip(_) => None,
     };
-    Ok(Core { foot, tiles, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
+    let batch = match &driver {
+        Driver::Cuda(_) => Some(Batch { counts: func("window_counts")?, own_out: func("own_out")?, no_via: func("no_via")?, start: func("tile_start")?,
+                                        source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")? }),
+        Driver::Hip(_) => None,
+    };
+    Ok(Core { foot, tiles, batch, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
               targets: func("targets")?, round_begin: func("round_begin")?, round_end: func("round_end")?,
               own_mark: func("own_mark")?, others: func("others")?, costs: [func("costs_i16")?, func("costs_i32")?],
               arch, driver })
@@ -336,6 +366,85 @@ fn costs(jobs: u64, b: i64, idx_t: u64, who_t: u64, n_t: i64, idx_v: u64, who_v:
            args!(jb, o_, ov_, hi, lc, otn, onn, ovw, th, zz, cc, cvv, l_, h_, w_, hb_, wb_, pr, vc, hd))
 }
 
+/// `costs` with the host work of a batch in one call; it writes every cell of c and cv. host: int32 words, first the rows of jobs (B, 10),
+/// then the n_no cells of cv where no via may be; dev: room for them on the card. own: (job, cells of tracks, how many, cells of vias, how
+/// many) of the footprint of each job's net. o, ov: scratch as in costs. Nvidia only.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn costs_batch(host: u64, dev: u64, b: i64, n_no: i64, own: Vec<(i32, u64, i64, u64, i64)>, occ_t: u64, occ_v: u64, o: u64, ov: u64,
+               hist: u64, layer_cost: u64, owner_t: u64, owner_n: u64, owner_v: u64, tht: u64, z: u64, c_: u64, cv: u64, l: i32, h: i32,
+               w: i32, hb: i32, wb: i32, pres: f32, via_cost: f32, hard: bool, i16: bool, stream: u64) -> PyResult<()> {
+    let c = core()?;
+    let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
+    c.driver.write(dev, host, 4 * (10 * b + n_no) as usize, stream).map_err(PyRuntimeError::new_err)?;
+    let cells = ((hb as i64 * wb as i64 + 255) / 256) as u32;
+    let (mut ot, mut ovv, mut jb, mut o_, mut ov_) = (occ_t, occ_v, dev, o, ov);
+    let (mut l_, mut h_, mut w_, mut hb_, mut wb_) = (l, h, w, hb, wb);
+    launch(c, f.counts, (cells, b as u32), 256, stream, args!(ot, ovv, jb, o_, ov_, l_, h_, w_, hb_, wb_))?;
+    for (job, it, nt, iv, nv) in own {
+        for (mut idx, mut n, mut occ, mut out, mut planes) in [(it, nt, occ_t, o, l), (iv, nv, occ_v, ov, 1)] {
+            let mut job_ = job;
+            foot_launch(c, f.own_out, n, stream, args!(idx, n, jb, occ, out, job_, planes, h_, w_, hb_, wb_))?;
+        }
+    }
+    let (mut hi, mut lc, mut otn, mut onn, mut ovw, mut th, mut zz, mut cc, mut cvv) =
+        (hist, layer_cost, owner_t, owner_n, owner_v, tht, z, c_, cv);
+    let (mut pr, mut vc, mut hd) = (pres, via_cost, hard as i32);
+    launch(c, c.costs[if i16 { 0 } else { 1 }], (cells, b as u32), 256, stream,
+           args!(jb, o_, ov_, hi, lc, otn, onn, ovw, th, zz, cc, cvv, l_, h_, w_, hb_, wb_, pr, vc, hd))?;
+    let (mut at, mut n) = (dev + 40 * b as u64, n_no);
+    foot_launch(c, f.no_via, n_no, stream, args!(at, n, cvv))
+}
+
+/// The search of a batch in one call: relax_tiles, with what comes before it and the walk back after it. Nvidia only. host: `words` 8-byte words,
+/// copied to dev: tgt (B, T) int64 (relax_tiles), head (4, B) int64 (kernels.cu tile_ends; its first row holds inf x 2^32), src (n_src,) int64
+/// flat cells of the whole batch, state (5,) int32 zeros, best (B,) float32 inf, box (B, 6) float32 with inf as the least cost.
+/// d (B, L, H, W) and out (B, maxlen) int64: any content; flags: B x tile rows x tile columns x (2 L + 1) bytes, any content.
+/// Returns the passes, head (4, B) and the cells of each path, one after the other, for the jobs that have one.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64, cv: u64, flags: u64, out: u64, b: i64, l: i64, h: i64, w: i64,
+                t: i64, n_src: i64, most: i32, first: i64, more: i64, max_iter: i64, maxlen: i64, tie: f32, stream: u64)
+                -> PyResult<(i64, Py<PyBytes>, Py<PyBytes>)> {
+    let c = core()?;
+    let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
+    let columns = b * ((h + 31) / 32) * ((w + 31) / 32);
+    let (n, cells) = (b * t, l * h * w);
+    let head = dev + 8 * n as u64;
+    let src = head + 32 * b as u64;
+    let state = src + 8 * n_src as u64;
+    let best = state + 20;
+    let bx = best + 4 * b as u64;
+    c.driver.write(dev, host, 8 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
+    c.driver.zero(flags, (columns * (2 * l + 1)) as usize, stream).map_err(PyRuntimeError::new_err)?;
+    let (mut d_, mut cc, mut cvv, mut bx_, mut tg, mut hd, mut o_) = (d, c_, cv, bx, dev, head, out);
+    let (mut n_, mut t_, mut cl, mut hw, mut bb, mut ml) = (n, t, cells, h * w, b, maxlen);
+    launch(c, f.start, (((cells + 65535) / 65536) as u32, b as u32), 256, stream, args!(cc, d_, bx_, cl))?;
+    let (mut s, mut ns) = (src, n_src);
+    foot_launch(c, f.source, n_src, stream, args!(s, ns, cc, d_))?;
+    let passes = relax_tiles(d, c_, cv, bx, best, flags, flags + (2 * l * columns) as u64, dev, state, b, l, h, w, t, most, first, more,
+                             max_iter, stream)?;
+    foot_launch(c, f.pick, n, stream, args!(d_, cvv, bx_, tg, hd, n_, t_, cl, hw))?;
+    let mut last = 0i32;
+    foot_launch(c, f.ends, b, stream, args!(d_, o_, hd, bb, cl, ml, last))?;
+    trace(d, c_, cv, head + 8 * b as u64, out, head + 16 * b as u64, b, h, w, maxlen, tie, l as i32, stream)?;
+    last = 1;
+    foot_launch(c, f.ends, b, stream, args!(d_, o_, hd, bb, cl, ml, last))?;
+    let mut hv = vec![0i64; 4 * b as usize];
+    c.driver.read(hv.as_mut_ptr() as *mut c_void, head, 32 * b as usize, stream).map_err(PyRuntimeError::new_err)?;
+    let k = b as usize;
+    let mut paths: Vec<u8> = Vec::new();
+    for j in 0..k {
+        if (hv[j] >> 32) < 0x7f80_0000 && hv[3 * k + j] == 1 {
+            let (at, m) = (paths.len(), 8 * hv[2 * k + j] as usize);
+            paths.resize(at + m, 0);
+            c.driver.read(paths[at..].as_mut_ptr() as *mut c_void, out + (8 * maxlen * j as i64) as u64, m, stream).map_err(PyRuntimeError::new_err)?;
+        }
+    }
+    let raw: Vec<u8> = hv.iter().flat_map(|x| x.to_le_bytes()).collect();
+    Ok((passes, PyBytes::new(py, &raw).unbind(), PyBytes::new(py, &paths).unbind()))
+}
+
 fn foot_launch(c: &Core, f: Function, n: i64, stream: u64, args: &mut [*mut c_void]) -> PyResult<()> {
     if n > 0 { launch(c, f, (((n + 255) / 256) as u32, 1), 256, stream, args) } else { Ok(()) }
 }
@@ -397,6 +506,8 @@ fn pcbroute_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(relax, m)?)?;
     m.add_function(wrap_pyfunction!(relax_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(costs, m)?)?;
+    m.add_function(wrap_pyfunction!(costs_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(search_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(foot_mark, m)?)?;
     m.add_function(wrap_pyfunction!(foot_count, m)?)?;
     Ok(())

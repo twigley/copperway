@@ -1,0 +1,54 @@
+# Trial: one call of the core for each batch
+
+Status: **added** (2026-12-29). The costs and the search of a batch take 14 to 39 % less time, and the paths stay the same. For developers.
+
+**The question.** The router works in batches of connections. For each batch, Python sent about 200 small jobs or more to the graphics card. Does the card wait for them, and can the compiled core do this work in one call?
+([Issue 82](https://github.com/twigley/copperway/issues/82))
+
+## How much the card waits
+
+We measured the first 240 s of the negotiation (100 s for `pocketmage-v36-keyboard`) on a laptop card (8 GB), one run for each board. The [script](idle.py) records when the card has work.
+
+| Board | Time per batch | Card busy | Card has no work |
+|---|---|---|---|
+| `zynq-som-pinguz` | 12.8 ms | 6.2 ms | 52 % |
+| `cm4-baseboard` | 73.3 ms | 54.5 ms | 26 % |
+| `pocketmage-v36-keyboard` | 8.5 ms | 3.5 ms | 59 % |
+| `ottercast-audio-v2` | 10.2 ms | 4.2 ms | 59 % |
+
+The rule, written before these runs, was: go on if the mean is more than 25 %. The mean is 49 %. The rows are in [rows.jsonl](rows.jsonl).
+
+**A slow step for differential pairs** also showed up on `cm4-baseboard`. A convolution over the whole window marked the cells that are too near to the other half of a pair, and it took about half of the negotiation.
+The router now marks the disk around each cell of that half. A call takes 0.5 ms and not 57 ms, and 1200 of 1200 calls gave the same cells ([issue 86](https://github.com/twigley/copperway/issues/86)).
+
+## The change
+
+- `costs_batch` makes the cost maps of a batch: one copy to the card, then the kernels.
+- `search_tiles` does the whole search: the start, the [search in tiles](../tiles/README.md), the choice of the target and the walk back.
+- Both are in `rust/pcbroute-core/src/lib.rs`, for Nvidia cards only. An older core package does not have them. Then the router works step by step, as before.
+- `COPPERWAY_BATCH=0` turns both off.
+
+## Result
+
+The [check](same_paths.py) does each batch of a real run in both ways, for 150 s on each board. The times include a wait for the card after each step, so they are not the times of a normal run.
+
+| Board | Batches | Costs that differ | Paths that differ | Costs, old to new | Search, old to new | Both |
+|---|---|---|---|---|---|---|
+| `zynq-som-pinguz` | 5253 | 0 | 0 of 13 926 | 2.64 to 1.77 ms | 7.45 to 5.84 ms | -25 % |
+| `cm4-baseboard` | 2763 | 0 | 0 of 7890 | 6.92 to 6.17 ms | 13.59 to 11.56 ms | -14 % |
+| `pocketmage-v36-keyboard` | 8893 | 0 | 0 of 13 414 | 1.38 to 0.46 ms | 4.92 to 3.36 ms | -39 % |
+| `ottercast-audio-v2` | 6747 | 0 | 0 of 11 512 | 2.79 to 1.97 ms | 5.81 to 4.18 ms | -28 % |
+
+The answers are the same, so [the protocol](../../BENCHMARK_PROTOCOL.md#before-a-push-that-changes-routes) asks for no comparison of boards.
+
+## What is next
+
+The core cannot make the costs of each batch. The others still use the small steps of PyTorch. A count over 100 s of each board shows where that time goes:
+
+| Board | Costs in the core | Smaller vias (via level) | Pairs with a gap or beside their partner |
+|---|---|---|---|
+| `ottercast-audio-v2` | 11 771 batches, 1.4 ms each | 1597 batches, 5.8 ms each | 10 batches, 19.8 ms each |
+| `zynq-som-pinguz` | 9007 batches, 1.3 ms each | 390 batches, 7.3 ms each | 218 batches, 11 ms each |
+| `cm4-baseboard` | 1770 batches, 1.1 ms each | 7 batches, 4.0 ms each | 1775 batches, 11 ms each |
+
+So the next step is the smaller vias and the pair gap in the core. On `cm4-baseboard`, 19 s of the 21 s for costs are in batches with pairs.
