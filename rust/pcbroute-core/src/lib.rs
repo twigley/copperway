@@ -95,6 +95,8 @@ struct Batch {
     pick: Function,
     ends: Function,
     wipe: Function,
+    bound: Function,
+    slack: Function,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
 unsafe impl Send for Core {}
@@ -116,7 +118,8 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
     let batch = match &driver {
         Driver::Cuda(_) => Some(Batch { counts: func("window_counts")?, own_out: func("own_out")?,
                                         pair_grow: func("pair_grow")?, pair_near: func("pair_near")?, no_via: func("no_via")?, start: func("tile_start")?,
-                                        source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")?, wipe: func("foot_wipe")? }),
+                                        source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")?, wipe: func("foot_wipe")?,
+                                        bound: func("tile_bound")?, slack: func("tile_slack")? }),
         Driver::Hip(_) => None,
     };
     Ok(Core { foot, tiles, batch, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
@@ -422,13 +425,14 @@ fn costs_batch(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
 
 /// The search of a batch in one call: relax_tiles, with what comes before it and the walk back after it. Nvidia only. host: `words` 8-byte words,
 /// copied to dev: tgt (B, T) int64 (relax_tiles), head (4, B) int64 (kernels.cu tile_ends; its first row holds inf x 2^32), src (n_src,) int64
-/// flat cells of the whole batch, state (5,) int32 zeros, best (B,) float32 inf, box (B, 6) float32 with inf as the least cost.
+/// flat cells of the whole batch, old (n_old,) int64 the same for the paths that jobs have now (kernels.cu tile_bound), state (5,) int32 zeros,
+/// best (B,) float32: 0 for a job with such a path, else inf, box (B, 6) float32 with inf as the least cost.
 /// d (B, L, H, W) and out (B, maxlen) int64: any content; flags: B x tile rows x tile columns x (2 L + 1) bytes, any content.
 /// Returns the passes, head (4, B) and the cells of each path, one after the other, for the jobs that have one.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64, cv: u64, flags: u64, out: u64, b: i64, l: i64, h: i64, w: i64,
-                t: i64, n_src: i64, most: i32, first: i64, more: i64, max_iter: i64, maxlen: i64, tie: f32, stream: u64)
+                t: i64, n_src: i64, n_old: i64, most: i32, first: i64, more: i64, max_iter: i64, maxlen: i64, tie: f32, stream: u64)
                 -> PyResult<(i64, Py<PyBytes>, Py<PyBytes>)> {
     let c = core()?;
     let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
@@ -436,7 +440,8 @@ fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64
     let (n, cells) = (b * t, l * h * w);
     let head = dev + 8 * n as u64;
     let src = head + 32 * b as u64;
-    let state = src + 8 * n_src as u64;
+    let old = src + 8 * n_src as u64;
+    let state = old + 8 * n_old as u64;
     let best = state + 20;
     let bx = best + 4 * b as u64;
     c.driver.write(dev, host, 8 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
@@ -446,6 +451,11 @@ fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64
     launch(c, f.start, (((cells + 65535) / 65536) as u32, b as u32), 256, stream, args!(cc, d_, bx_, cl))?;
     let (mut s, mut ns) = (src, n_src);
     foot_launch(c, f.source, n_src, stream, args!(s, ns, cc, d_))?;
+    if n_old > 0 {
+        let (mut a, mut no, mut be, mut w_) = (old, n_old, best, w as i32);
+        foot_launch(c, f.bound, n_old, stream, args!(a, no, cc, cvv, bx_, be, cl, hw, w_))?;
+        foot_launch(c, f.slack, b, stream, args!(be, bb))?;
+    }
     let passes = relax_tiles(d, c_, cv, bx, best, flags, flags + (2 * l * columns) as u64, dev, state, b, l, h, w, t, most, first, more,
                              max_iter, stream)?;
     foot_launch(c, f.pick, n, stream, args!(d_, cvv, bx_, tg, hd, n_, t_, cl, hw))?;

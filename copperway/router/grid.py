@@ -733,6 +733,20 @@ def _tiles(D, C, CV, tgt, jobs, max_iter: int) -> int | None:
 BATCH = os.environ.get("COPPERWAY_BATCH", "1") != "0"  # the whole search of a batch in one call of the core (0: step by step)
 
 
+BOUND = os.environ.get("COPPERWAY_BOUND", "1") != "0"  # the path that a connection has now limits its search (0: no limit)
+
+
+def _old_path(j: dict) -> np.ndarray | None:
+    """The path that j has now, where it can limit the search: it starts and ends in j's cells of now, inside the window."""
+    P = j.get("path")
+    if not BOUND or P is None or len(P) < 2:
+        return None
+    (i0, i1, j0, j1), lo, hi = j["win"], P.min(0), P.max(0)
+    if lo[1] < i0 or hi[1] >= i1 or lo[2] < j0 or hi[2] >= j1:
+        return None
+    return P if (j["src"] == P[0]).all(1).any() and (j["dst"] == P[-1]).all(1).any() else None
+
+
 def _search_core(C, CV, jobs, srcs, dsts, max_iter: int):
     """`search` in one call of the Rust core (lib.rs search_tiles): the start, the search in tiles and the walk back. The same paths as
     step by step. None: not here."""
@@ -745,12 +759,18 @@ def _search_core(C, CV, jobs, srcs, dsts, max_iter: int):
     def flat(j, c):
         return c[:, 0] * HW + (c[:, 1] - j["win"][0]) * W + c[:, 2] - j["win"][2]
     T, ns = max(len(c) for c in dsts), sum(len(c) for c in srcs)
-    n = B * T + 4 * B + ns
+    old = [(b, p) for b, j in enumerate(jobs) if (p := _old_path(j)) is not None]
+    no = sum(len(p) for _, p in old)
+    m = B * T + 4 * B + ns
+    n = m + no
     host = np.zeros(n + (5 + 7 * B + 1) // 2, np.int64)
     tgt, small = host[:B * T].reshape(B, T), host[n:].view(np.float32)
     host[B * T:B * T + B] = 0x7f800000 << 32  # no target yet
-    host[B * T + 4 * B:n] = np.concatenate([flat(j, c) + b * L * HW for b, (j, c) in enumerate(zip(jobs, srcs))])
+    host[B * T + 4 * B:m] = np.concatenate([flat(j, c) + b * L * HW for b, (j, c) in enumerate(zip(jobs, srcs))])
     small[5:5 + B] = INF
+    if old:
+        host[m:n] = np.concatenate([flat(jobs[b], p) + b * L * HW for b, p in old])
+        small[[5 + b for b, _ in old]] = 0.0
     for b, (j, c) in enumerate(zip(jobs, dsts)):
         f, (i0, _, j0, _) = flat(j, c), j["win"]
         tgt[b, :len(f)], tgt[b, len(f):] = f, f[0]
@@ -761,7 +781,7 @@ def _search_core(C, CV, jobs, srcs, dsts, max_iter: int):
     D, out = torch.empty((B, L, H, W), device=dev), torch.empty((B, maxlen), dtype=torch.int64, device=dev)
     flags = torch.empty(B * ((H + 31) // 32) * ((W + 31) // 32) * (2 * L + 1), dtype=torch.uint8, device=dev)
     rounds, head, cells = pc.search_tiles(host.ctypes.data, len(host), card.data_ptr(), D.data_ptr(), C.data_ptr(), CV.data_ptr(), flags.data_ptr(),
-                                          out.data_ptr(), B, L, H, W, T, ns, 2, 8, 4, max_iter, maxlen, float(TIE),
+                                          out.data_ptr(), B, L, H, W, T, ns, no, 2, 8, 4, max_iter, maxlen, float(TIE),
                                           torch.cuda.current_stream().cuda_stream)
     settled = rounds < max_iter and not (DEADLINE is not None and time.monotonic() > DEADLINE)
     STATS["relax_iters"] += rounds

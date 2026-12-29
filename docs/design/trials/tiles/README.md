@@ -89,3 +89,20 @@ This is [the comparison that each router change needs](../../BENCHMARK_PROTOCOL.
 - It runs only on Nvidia cards with the compiled core. AMD cards and the other devices keep their old search.
 - An older core package does not have it. Then the router uses the old search.
 - `COPPERWAY_TILES=0` turns it off.
+
+## The path of now as a limit
+
+In the negotiation, most connections already have a path (86 to 90 % on two boards). The new path cannot cost more than this one, so the search now leaves out each cell that only a dearer path can use (`tile_bound` in `kernels.cu`).
+In the middle case, the path of now costs 1.15 to 1.21 times as much as the best path.
+
+The check searched each batch of a real run with the limit and without it, for 70 s on each board, on a laptop card (8 GB):
+
+| Board | Paths that differ | Time per search |
+|---|---|---|
+| `cm4-baseboard` | 0 of 5590 | 9.33 to 8.95 ms |
+| `ottercast-audio-v2` | 0 of 7197 | 4.12 to 4.10 ms |
+| `pocketmage-v36-keyboard` | 0 of 8422 | 3.42 to 3.25 ms |
+| `zynq-som-pinguz` | 0 of 8937 | 5.92 to 5.14 ms |
+
+**The gain is small** (0.5 to 13 %), and the number of passes stays the same. The search must still go tile by tile to its target, and it left out the dear cells after that point before too. On `ottercast-audio-v2` the limit takes away only 9 % of the cells.
+`COPPERWAY_BOUND=0` turns it off.

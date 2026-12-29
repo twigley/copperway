@@ -693,6 +693,33 @@ extern "C" __global__ void tile_source(const long long *src, long long n, const 
     if (e < n && C[src[e]] < INF) D[src[e]] = 0.0f;
 }
 
+// An upper limit for `best` before the search: what the path that a job has now costs in these maps. at: the n cells of all these paths, in
+// order from the source, flat in the batch; best holds 0 for a job with a path. A step that is not allowed any more makes it infinite.
+extern "C" __global__ void tile_bound(const long long *at, long long n, const float *C, const float *CV, const float *box, float *best,
+                                      long long cells, long long HW, int W) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= n) return;
+    const long long c = at[e], b = c / cells, rem = c % cells % HW;
+    float v = 0.0f;
+    if (e + 1 == n || at[e + 1] / cells != b) {  // the last cell: the via at the end
+        if (box[6 * b + 5] > 0.0f) v = CV[b * HW + rem];
+    } else {
+        const long long q = at[e + 1], d = q - c;
+        if (d == 1 || d == -1 || d == W || d == -W) v = C[q];
+        else if (d == W + 1 || d == W - 1 || d == -W + 1 || d == -W - 1) {
+            const int dy = d > 1 ? W : -W, dx = (int)d - dy;
+            v = C[c + dy] < INF && C[c + dx] < INF ? __fmul_rn(C[q], SQRT2) : INF;
+        } else v = q % cells % HW == rem ? CV[b * HW + rem] : INF;
+    }
+    atomicAdd(best + b, v);
+}
+
+// A little room over the limit, for the rounding of the sums: a path as good as the one of now must stay in reach.
+extern "C" __global__ void tile_slack(float *best, long long B) {
+    const long long b = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (b < B) best[b] = best[b] * 1.001f;
+}
+
 // The target where each path ends: the lowest distance, and of equal ones the first cell. key: the bits of the distance, then the cell.
 extern "C" __global__ void tile_pick(const float *D, const float *CV, const float *box, const long long *tgt, unsigned long long *key,
                                      long long n, long long T, long long cells, long long HW) {

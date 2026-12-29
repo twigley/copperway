@@ -192,3 +192,31 @@ def test_tiles_find_the_lowest_cost(shape, seed, monkeypatch):
         for (a, ua), (b, ub) in zip(found[False], found[how]):
             assert (a is None) == (b is None) and ua == ub, how
             assert a is None or b == pytest.approx(a, rel=1e-4), how
+
+
+@pytest.mark.skipif(not hasattr(pc, "search_tiles"), reason="needs a pcbroute_core with search_tiles")
+@pytest.mark.parametrize("seed", range(4))
+def test_the_path_of_now_limits_the_search_and_changes_no_path(seed, monkeypatch):
+    """A second search after the costs changed: the same paths with the limit and without it, also where the old path is not allowed any more."""
+    from copperway.router import grid as gridmod
+    B, L, H, W = 5, 3, 130, 161
+    g = torch.Generator(device="cuda").manual_seed(seed)
+    rand = lambda *s: torch.rand(*s, device="cuda", generator=g)  # noqa: E731
+    C, CV = rand(B, L, H, W) * 3 + 1, rand(B, H, W) * 8 + 1
+    C[rand(B, L, H, W) < 0.15] = float("inf")
+    CV[rand(B, H, W) < 0.6] = float("inf")
+    pick = lambda n: torch.stack([torch.randint(k, (n,), device="cuda", generator=g) for k in (L, H, W)], 1).cpu().numpy()  # noqa: E731
+    jobs = [{"net": 0, "win": (0, H, 0, W), "src": pick(3), "dst": pick(1 + 9 * b), "via_end": b % 2 == 1} for b in range(B)]
+    fake = type("G", (), {"device": "cuda", "L": L})()
+    first = gridmod.search(fake, jobs, C.clone(), CV.clone())
+    assert sum(p is not None and len(p) > 1 for p in first) >= 3
+    for blocked in (0.0, 0.03):
+        C2 = torch.where(rand(B, L, H, W) < 0.3, C * 2, C)
+        C2[rand(B, L, H, W) < blocked] = float("inf")
+        found = {}
+        for on in (False, True):
+            monkeypatch.setattr(gridmod, "BOUND", on)
+            js = [{**j, "path": p} for j, p in zip(jobs, first)]
+            assert not on or any(gridmod._old_path(j) is not None for j in js)
+            found[on] = [None if p is None else p.tolist() for p in gridmod.search(fake, js, C2.clone(), CV.clone())]
+        assert found[False] == found[True]
