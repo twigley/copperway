@@ -1,5 +1,5 @@
 import json
-from dataclasses import replace
+from dataclasses import fields, replace
 import math
 import time
 from types import SimpleNamespace
@@ -1696,3 +1696,16 @@ def test_near_partner_is_the_disk_around_each_cell_of_the_partner():
         assert torch.equal(route.Router._near_partner(me, 5, win), want[:, i0:i1, j0:j1])
         me.by_net = {}
         assert not route.Router._near_partner(me, 5, win).any()
+
+
+def test_kept_distances_of_a_custom_pad_are_those_of_a_new_window():
+    from copperway.router import grid as gridmod
+    pad = bmod.Pad(**{**{f.name: None for f in fields(bmod.Pad)}, "x": 2.03, "y": 1.51, "w": 1.0, "h": 0.6, "angle": 30.0, "rr": 0.0,
+                      "prims": (("poly", [(-0.5, -0.3), (0.5, -0.2), (0.1, 0.3)], 0.05), ("disk", (0.2, 0.1, 0.2), 0.0))})
+    g = object.__new__(gridmod.Grid)
+    g.x0, g.y0, g.pitch, g.H, g.W = 0.0, 0.0, 0.05, 70, 90
+    for R in (0.3, 0.1, 0.0, 0.8, 0.5, 5.0):  # smaller, larger, and past the edge of the board
+        ext = math.hypot(pad.w, pad.h) / 2 + R
+        sl, px, py = g._window(pad.x - ext, pad.y - ext, pad.x + ext, pad.y + ext)
+        got_sl, got = g._sdf(pad, R)
+        assert got_sl == sl and np.array_equal(got, gridmod.pad_dist(pad, px, py))

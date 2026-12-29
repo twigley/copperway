@@ -12,6 +12,7 @@ Patterns use KiCad-style wildcards (* and ? only). Inferred files add `confidenc
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -26,18 +27,25 @@ DEFAULT_TEMP_RISE_C = 10.0
 LOW_CONFIDENCE = 0.5
 
 
+@functools.lru_cache(maxsize=None)  # (Python keeps only 512: a board with more patterns compiled each of them for each net)
 def wildcard(pattern: str) -> re.Pattern:
     return re.compile("^" + re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".") + "$")
+
+
+@functools.lru_cache(maxsize=None)
+def _regex(pattern: str) -> re.Pattern | None:
+    try:
+        return re.compile(pattern)
+    except re.error:  # "+3.3V" and the like are wildcards only
+        return None
 
 
 def matches(pattern: str, name: str) -> bool:
     """KiCad matches a netclass pattern as an anchored wildcard or an anchored regular expression."""
     if wildcard(pattern).match(name):
         return True
-    try:
-        return re.fullmatch(pattern, name) is not None
-    except re.error:  # "+3.3V" and the like are wildcards only
-        return False
+    rx = _regex(pattern)
+    return rx is not None and rx.fullmatch(name) is not None
 
 
 @dataclass

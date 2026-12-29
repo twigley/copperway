@@ -225,6 +225,7 @@ class Grid:
         planes = bmod_planes(board)
         built = [self._raster(*k) for k in keys]
         self.__dict__.pop("_near_masks", None)  # (only the rasters ask for them)
+        self.__dict__.pop("_pad_dists", None)
         self.layer_cost = torch.ones(L, device=device)  # per-layer cost factor: plane layers cost more
         for polys in planes.values():
             for layer, _, _ in polys:
@@ -526,7 +527,16 @@ class Grid:
         sl, px, py = self._window(p.x - ext, p.y - ext, p.x + ext, p.y + ext)
         if sl is None:
             return None, None
-        return sl, pad_dist(p, px, py)
+        if not p.prims:
+            return sl, pad_dist(p, px, py)
+        # a custom pad is slow, and each net class asks for it again: keep the largest window so far, and cut the smaller ones from it
+        kept, key = self.__dict__.setdefault("_pad_dists", {}), (p.x, p.y, p.angle, id(p.prims))
+        have = kept.get(key)
+        if have is None or any(a.start < b.start or a.stop > b.stop for a, b in zip(sl, have[0])):
+            kept[key] = have = (sl, pad_dist(p, px, py), p.prims)  # (p.prims: its id stays in use)
+            have[1].flags.writeable = False
+        (r, c), at = sl, have[0]
+        return sl, have[1][r.start - at[0].start:r.stop - at[0].start, c.start - at[1].start:c.stop - at[1].start]
 
     def _in_hole(self, p: Pad, i, j) -> np.ndarray:
         """Which of the cells lie in the pad's hole (round, or a slot). A pad with "remove unused layers" gets its ring

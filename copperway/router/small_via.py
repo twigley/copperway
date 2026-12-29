@@ -92,6 +92,7 @@ class SmallVias:
             for t, m in zip(more, self._maps(g, ci, d, h)):
                 t[ci] = torch.as_tensor(m.astype(np.int16 if t.dtype == torch.int16 else np.int32), device=t.device)
         g.__dict__.pop("_near_masks", None)  # (only the rasters ask for them, as in Grid)
+        g.__dict__.pop("_pad_dists", None)
         g.owner_vs = [*g.owner_vs, *more]
         # the footprints say how near another net's via may come, for the smallest via. That one is smaller now
         low = min(r.via_small[0], *(d for d, _ in sizes.values())), min(r.via_small[1], *(h for _, h in sizes.values()))
@@ -129,6 +130,7 @@ class SmallVias:
         """The maps and kernels as before the step. The caller counts the footprints again."""
         r.g.owner_vs, r.small = self._rasters, None
         r.g.__dict__.pop("_near_masks", None)
+        r.g.__dict__.pop("_pad_dists", None)
         for x, v in self._was.items():
             setattr(r, x, v)
 
