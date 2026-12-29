@@ -1,0 +1,150 @@
+diff --git a/rust/pcbroute-core/src/kernels.cu b/rust/pcbroute-core/src/kernels.cu
+index de184f7..866bfe0 100644
+--- a/rust/pcbroute-core/src/kernels.cu
++++ b/rust/pcbroute-core/src/kernels.cu
+@@ -486,7 +486,8 @@ __device__ __forceinline__ int tile_scan(float *S, const float *C, const float *
+ 
+ // One block of TILE threads for each tile.
+ extern "C" __global__ void tile_relax(float *D, const float *C, const float *box, const float *best, unsigned char *act,
+-                                      unsigned char *col, int *state, int L, int H, int W, int NT, int it, int most) {
++                                      unsigned char *col, int *state, int L, int H, int W, int NT, int it, int opt, float *key, float *low) {
++    const int most = opt & 255, wide = (opt >> 8) & 255, exact = opt >> 16;  // trial: wide = quarter tiles of cost in a pass (0: all), exact: wake only what can improve
+     __shared__ float S[(TILE + 2) * (TILE + 2)], Cs[(TILE + 2) * (TILE + 2)];
+     const int t = blockIdx.x, me = threadIdx.x;
+     unsigned char *now = act + (long long)(it & 1) * NT, *next = act + (long long)((it + 1) & 1) * NT;
+@@ -496,6 +497,23 @@ extern "C" __global__ void tile_relax(float *D, const float *C, const float *box
+     float *Dp = D + (long long)plane * H * W;
+     const float *Cp = C + (long long)plane * H * W, *bx = box + 6 * b;
+     const float bst = best[b];
++    float mine = INF;
++    if (wide) {
++        mine = key[(long long)(it & 1) * NT + t];
++        const bool wait = it > 0 && mine > low[(it & 1) * (NT / L) + b] + wide * 0.25f * TILE * bx[4];
++        __syncthreads();
++        if (me == 0) {
++            key[(long long)(it & 1) * NT + t] = INF;
++            now[t] = 0;
++            if (wait) {
++                next[t] = 1;
++                atomicMin((int *)key + (long long)((it + 1) & 1) * NT + t, __float_as_int(mine));
++                atomicMin((int *)low + ((it + 1) & 1) * (NT / L) + b, __float_as_int(mine));
++                if (state[0] == 0) state[0] = 1;
++            }
++        }
++        if (wait) return;
++    }
+     __syncthreads();  // (every thread has read `now`)
+     if (me == 0) now[t] = 0;
+     int some = 0;
+@@ -535,11 +553,28 @@ extern "C" __global__ void tile_relax(float *D, const float *C, const float *box
+         float *p = Dp + yy * W + xx;
+         if (v < *p) *p = v;
+         else if (!(it == 0 && v == 0.0f)) continue;
++        if ((exact || wide) && (y == 0 || y == TILE - 1 || me == 0 || me == TILE - 1)) {
++            for (int dy = -1; dy <= 1; ++dy)
++                for (int dx = -1; dx <= 1; ++dx) {
++                    const int ny = y + dy, nx = me + dx;
++                    if (ny >= 0 && ny < TILE && nx >= 0 && nx < TILE) continue;
++                    if (y0 + ny < 0 || y0 + ny >= H || x0 + nx < 0 || x0 + nx >= W) continue;
++                    const float w = AT(Cs, ny, nx), nv = __fadd_rn(v, dy && dx ? __fmul_rn(w, SQRT2) : w);
++                    if (exact && !(nv < AT(S, ny, nx) && nv + to_go(bx, y0 + ny, x0 + nx) < bst)) continue;
++                    const int n = t + (ny < 0 ? -TW : ny >= TILE ? TW : 0) + (nx < 0 ? -1 : nx >= TILE ? 1 : 0);
++                    next[n] = 1;
++                    if (wide) {
++                        atomicMin((int *)key + (long long)((it + 1) & 1) * NT + n, __float_as_int(v));
++                        atomicMin((int *)low + ((it + 1) & 1) * (NT / L) + b, __float_as_int(v));
++                    }
++                }
++        }
+         side |= 16 | (y == 0 ? 1 : 0) | (y == TILE - 1 ? 2 : 0) | (me == 0 ? 4 : 0) | (me == TILE - 1 ? 8 : 0);
+     }
+     if (side & 16) {
+         col[(b * TH + ty) * TW + tx] = 1;
+         if (state[0] == 0) state[0] = 1;
++        if (exact || wide) side = 16;
+         const bool up = (side & 1) && ty > 0, dn = (side & 2) && ty < TH - 1, lf = (side & 4) && tx > 0, rt = (side & 8) && tx < TW - 1;
+         if (up) next[t - TW] = 1;
+         if (dn) next[t + TW] = 1;
+@@ -552,14 +587,19 @@ extern "C" __global__ void tile_relax(float *D, const float *C, const float *box
+     }
+     if (left && me == 0) {  // stopped at `most` rounds: go on in the next pass
+         next[t] = 1;
++        if (wide) {
++            mine = mine < INF ? mine : 0.0f;
++            atomicMin((int *)key + (long long)((it + 1) & 1) * NT + t, __float_as_int(mine));
++            atomicMin((int *)low + ((it + 1) & 1) * (NT / L) + b, __float_as_int(mine));
++        }
+         if (state[0] == 0) state[0] = 1;
+     }
+ }
+ 
+ // Through vias where a tile went down. One block of 256 threads for each job, tile row and tile column.
+ extern "C" __global__ void tile_via(float *D, const float *CV, const float *box, const float *best, unsigned char *act,
+-                                    unsigned char *col, int *state, int L, int H, int W, int NT, int it) {
+-    const int c = blockIdx.x;
++                                    unsigned char *col, int *state, int L, int H, int W, int NT, int it, int opt, float *key, float *low) {
++    const int c = blockIdx.x, wide = (opt >> 8) & 255, exact = opt >> 16;
+     if (state[3] || !col[c]) return;
+     __syncthreads();
+     if (threadIdx.x == 0) col[c] = 0;
+@@ -583,6 +623,22 @@ extern "C" __global__ void tile_via(float *D, const float *CV, const float *box,
+                 Dp[l * HW + o] = m;
+                 // the tile itself, and the ones that have this cell in their border
+                 const int t = ((b * L + l) * TH + ty) * TW + tx, r = k / TILE, q = k % TILE;
++                if (exact || wide) {
++                    for (int dy = -1; dy <= 1; ++dy)
++                        for (int dx = -1; dx <= 1; ++dx) {
++                            const int ny = y + dy, nx = x + dx;
++                            if ((!dy && !dx) || ny < 0 || ny >= H || nx < 0 || nx >= W) continue;
++                            if (exact && !(m + bx[4] * (dy && dx ? 1.41420f : 0.99999f) < Dp[l * HW + (long long)ny * W + nx])) continue;
++                            const int n = ((b * L + l) * TH + ny / TILE) * TW + nx / TILE;
++                            next[n] = 1;
++                            if (wide) {
++                                atomicMin((int *)key + (long long)((it + 1) & 1) * NT + n, __float_as_int(m));
++                                atomicMin((int *)low + ((it + 1) & 1) * (NT / L) + b, __float_as_int(m));
++                            }
++                        }
++                    if (state[0] == 0) state[0] = 1;
++                    continue;
++                }
+                 for (int dy = r == 0 && ty > 0 ? -1 : 0; dy <= (r == TILE - 1 && ty < TH - 1 ? 1 : 0); ++dy)
+                     for (int dx = q == 0 && tx > 0 ? -1 : 0; dx <= (q == TILE - 1 && tx < TW - 1 ? 1 : 0); ++dx) next[t + dy * TW + dx] = 1;
+                 if (state[0] == 0) state[0] = 1;
+@@ -602,7 +658,8 @@ extern "C" __global__ void tile_best(const float *D, const float *CV, const floa
+ }
+ 
+ // A pass that changed nothing ends the search: no tile is active then.
+-extern "C" __global__ void tile_end(int *state) {
++extern "C" __global__ void tile_end(int *state, float *low, int n, int B, int it) {
++    for (int b = 0; low && b < B; ++b) low[(it & 1) * n + b] = INF;
+     if (state[3]) return;
+     state[4] += 1;
+     if (!state[0]) state[3] = 1;
+diff --git a/rust/pcbroute-core/src/lib.rs b/rust/pcbroute-core/src/lib.rs
+index 35cfd92..7412f6d 100644
+--- a/rust/pcbroute-core/src/lib.rs
++++ b/rust/pcbroute-core/src/lib.rs
+@@ -326,17 +326,20 @@ fn relax_tiles(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64,
+     let (tiles, n) = (columns * l, b * t);
+     let mut host = [0i32; 5];
+     let (mut it, mut chunk) = (0i64, first);
++    let mut keys = if (most >> 8) & 255 > 0 { (col + columns as u64 + 3) & !3 } else { 0 };
++    let mut low = if keys > 0 { keys + 8 * tiles as u64 } else { 0 };
+     while it < max_iter {
+         for _ in 0..chunk.min(max_iter - it) {
+             let (mut d_, mut cc, mut cvv, mut bx_, mut be, mut ac, mut co, mut st) = (d, c_, cv, bx, best, act, col, state);
+             let (mut l_, mut h_, mut w_, mut nt, mut i_, mut k) = (l as i32, h as i32, w as i32, tiles as i32, it as i32, most);
+-            launch(c, f[0], (tiles as u32, 1), 32, stream, args!(d_, cc, bx_, be, ac, co, st, l_, h_, w_, nt, i_, k))?;
++            launch(c, f[0], (tiles as u32, 1), 32, stream, args!(d_, cc, bx_, be, ac, co, st, l_, h_, w_, nt, i_, k, keys, low))?;
+             if l > 1 {
+-                launch(c, f[1], (columns as u32, 1), 256, stream, args!(d_, cvv, bx_, be, ac, co, st, l_, h_, w_, nt, i_))?;
++                launch(c, f[1], (columns as u32, 1), 256, stream, args!(d_, cvv, bx_, be, ac, co, st, l_, h_, w_, nt, i_, k, keys, low))?;
+             }
+             let (mut tg, mut n_, mut t_, mut cells, mut hw) = (tgt, n, t, l * h * w, h * w);
+             launch(c, f[2], (((n + 255) / 256) as u32, 1), 256, stream, args!(d_, cvv, bx_, tg, be, st, n_, t_, cells, hw))?;
+-            launch(c, f[3], (1, 1), 1, stream, args!(st))?;
++            let (mut nl, mut b_) = (columns as i32, b as i32);
++            launch(c, f[3], (1, 1), 1, stream, args!(st, low, nl, b_, i_))?;
+             it += 1;
+         }
+         c.driver.read(host.as_mut_ptr() as *mut c_void, state, 20, stream).map_err(PyRuntimeError::new_err)?;
