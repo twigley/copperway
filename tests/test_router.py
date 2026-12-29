@@ -2,12 +2,14 @@ import json
 from dataclasses import replace
 import math
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
 
 from copperway.router import board as bmod
+from copperway.router import route
 from copperway.router.route import Router, stitching_that_fits, write
 
 
@@ -1675,3 +1677,21 @@ def test_a_large_window_is_pooled_by_rows_and_columns_with_the_same_values(e):
     assert torch.equal(_box_max(t, e), torch.nn.functional.max_pool2d(t, 2 * e + 1, 1, e)) if e < 19 else torch.equal(_box_max(t, e)[0, 0], torch.stack([t[0, :e + 1, max(0, x - e):x + e + 1].max() for x in range(91)]))
     z = F.pad(t, (e, e, e, e), value=1.0)
     assert torch.equal(_box_max(z, e, pad=False), F.max_pool2d(z, 2 * e + 1, 1))
+
+
+def test_near_partner_is_the_disk_around_each_cell_of_the_partner():
+    """The cells nearer than the pair gap, against a convolution of the window with the disk."""
+    rng = np.random.default_rng(0)
+    for R in (2.0, 3.7, 6.25):
+        i0, i1, j0, j1 = win = (20, 60, 31, 84)
+        walks = [np.stack([rng.integers(0, 3, 200), rng.integers(0, 90, 200), rng.integers(0, 110, 200)], 1) for _ in range(2)]
+        me = SimpleNamespace(g=SimpleNamespace(L=3, H=90, W=110), dev=torch.device("cpu"), gap={5: (7, R)},
+                             by_net={7: [{"path": walks[0]}, {"path": None}, {"path": walks[1]}]})
+        full = torch.zeros((3, 90, 110))
+        for w in walks:
+            full[w[:, 0], w[:, 1], w[:, 2]] = 1.0
+        K = route._disk(R, "cpu")
+        want = torch.nn.functional.conv2d(full[:, None], K, padding=K.shape[-1] // 2)[:, 0] > 0.5
+        assert torch.equal(route.Router._near_partner(me, 5, win), want[:, i0:i1, j0:j1])
+        me.by_net = {}
+        assert not route.Router._near_partner(me, 5, win).any()

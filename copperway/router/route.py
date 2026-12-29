@@ -16,6 +16,7 @@ through vias only; pours are refilled by KiCad, inner planes reached by a via pe
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -188,6 +189,11 @@ def _disk(r: float, device) -> torch.Tensor:
 def _offsets(K: torch.Tensor) -> torch.Tensor:
     """A (1, 1, s, s) kernel's cells as (m, 2) offsets from its centre."""
     return torch.nonzero(K[0, 0] > 0.5) - K.shape[-1] // 2
+
+
+@functools.lru_cache(maxsize=64)
+def _disk_offsets(r: float, device) -> torch.Tensor:
+    return _offsets(_disk(r, device))
 
 
 def _late(t0: float, budget_s: float) -> bool:
@@ -617,14 +623,15 @@ class Router:
     def _near_partner(self, k: int, win) -> torch.Tensor:
         """(L, h, w): cells nearer the partner's path than net k's pair gap allows."""
         g, (i0, i1, j0, j1), (partner, R) = self.g, win, self.gap[k]
-        K = _disk(R, self.dev)
-        n = K.shape[-1] // 2  # (partner cells up to n outside the window still reach into it)
-        m = torch.zeros((g.L, i1 - i0 + 2 * n, j1 - j0 + 2 * n), device=self.dev)
-        for j in self.by_net.get(partner, []):
-            if (P := j["path"]) is not None:
-                P = P[(P[:, 1] >= i0 - n) & (P[:, 1] < i1 + n) & (P[:, 2] >= j0 - n) & (P[:, 2] < j1 + n)]
-                m[P[:, 0], P[:, 1] - i0 + n, P[:, 2] - j0 + n] = 1.0
-        return F.conv2d(m[:, None], K)[:, 0] > 0.5
+        n = int(math.ceil(R))  # (partner cells up to n outside the window still reach into it)
+        # the disk around each cell, not a convolution of the window: that took half of the search of cm4-baseboard
+        m = torch.zeros((g.L, i1 - i0 + 4 * n, j1 - j0 + 4 * n), dtype=torch.bool, device=self.dev)
+        near = [P[(P[:, 1] >= i0 - n) & (P[:, 1] < i1 + n) & (P[:, 2] >= j0 - n) & (P[:, 2] < j1 + n)]
+                for j in self.by_net.get(partner, []) if (P := j["path"]) is not None]
+        if near and len(P := np.concatenate(near)):
+            Pt, off = torch.as_tensor(P - np.array([0, i0 - 2 * n, j0 - 2 * n]), device=self.dev), _disk_offsets(R, self.dev)
+            m[Pt[:, :1], Pt[:, 1:2] + off[:, 0], Pt[:, 2:] + off[:, 1]] = True
+        return m[:, 2 * n:2 * n + i1 - i0, 2 * n:2 * n + j1 - j0]
 
     def _held(self, k: int, other: int, win, foot: torch.Tensor) -> torch.Tensor:
         """Where net k may not go beside `other`: its footprint mask, or the pair gap where k's class asks for one."""
