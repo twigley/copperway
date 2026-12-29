@@ -50,6 +50,12 @@ impl Driver {
             Driver::Hip(_) => Err("no batch calls on this card".into()),
         }
     }
+    fn copy(&self, dst: u64, src: u64, n: usize, stream: u64) -> Result<(), String> {
+        match self {
+            Driver::Cuda(d) => d.copy(dst, src, n, stream),
+            Driver::Hip(_) => Err("no batch calls on this card".into()),
+        }
+    }
     fn zero(&self, dst: u64, n: usize, stream: u64) -> Result<(), String> {
         match self {
             Driver::Cuda(d) => d.zero(dst, n, stream),
@@ -76,7 +82,7 @@ struct Core {
     arch: String,
 }
 
-/// The kernels of costs_batch and search_tiles.
+/// The kernels of costs_batch, search_tiles and foot_marks.
 #[derive(Clone, Copy)]
 struct Batch {
     counts: Function,
@@ -88,6 +94,7 @@ struct Batch {
     source: Function,
     pick: Function,
     ends: Function,
+    wipe: Function,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
 unsafe impl Send for Core {}
@@ -109,7 +116,7 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
     let batch = match &driver {
         Driver::Cuda(_) => Some(Batch { counts: func("window_counts")?, own_out: func("own_out")?,
                                         pair_grow: func("pair_grow")?, pair_near: func("pair_near")?, no_via: func("no_via")?, start: func("tile_start")?,
-                                        source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")? }),
+                                        source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")?, wipe: func("foot_wipe")? }),
         Driver::Hip(_) => None,
     };
     Ok(Core { foot, tiles, batch, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
@@ -493,6 +500,54 @@ fn foot_mark(rows: u64, n: i64, head: u64, longest: i64, owner: u64, i16: bool, 
     Ok((nt, nv))
 }
 
+/// foot_mark for many connections, with one copy to the card and one wait. host: `words` int32 words, copied to dev: the rows of all connections,
+/// then 2 zeros for each connection, from word `counts`. jobs: (word where its rows start, rows, head, longest, owner, net, out, cap) for
+/// each, as in foot_mark. Returns the number of cells for tracks and for vias of each.
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn foot_marks(host: u64, words: i64, dev: u64, counts: i64, jobs: Vec<(i64, i64, u64, i64, u64, i32, u64, i64)>, i16: bool, bits: u64, l: i32,
+              h: i32, w: i32, stream: u64) -> PyResult<Vec<(i64, i64)>> {
+    let c = core()?;
+    let (f, g) = c.foot.zip(c.batch).ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
+    c.driver.write(dev, host, 4 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
+    let all = dev + 4 * counts as u64;
+    let vias = bits + 4 * ((l as i64 * h as i64 * w as i64 + 31) / 32) as u64;
+    for (i, &(at, n, head, longest, owner, net, out, cap)) in jobs.iter().enumerate() {
+        let (mut r, mut hd, mut ow, mut o, mut ct, mut b, mut k, mut l_, mut h_, mut w_, mut cp) =
+            (dev + 4 * at as u64, head, owner, out, all + 8 * i as u64, bits, net, l, h, w, cap);
+        launch(c, f[if i16 { 0 } else { 1 }], (((longest + 255) / 256) as u32, n as u32), 256, stream,
+               args!(r, hd, ow, o, ct, b, k, l_, h_, w_, cp))?;
+        for (mut idx, mut m, mut b) in [(out, ct, bits), (out + 8 * cap as u64, ct + 4, vias)] {
+            foot_launch(c, g.wipe, cap, stream, args!(idx, m, cp, b))?;
+        }
+    }
+    let mut n = vec![0i32; 2 * jobs.len()];
+    c.driver.read(n.as_mut_ptr() as *mut c_void, all, 8 * jobs.len(), stream).map_err(PyRuntimeError::new_err)?;
+    let got: Vec<(i64, i64)> = n.chunks(2).map(|x| (x[0] as i64, x[1] as i64)).collect();
+    match got.iter().zip(&jobs).find(|(g, j)| g.0.max(g.1) > j.7) {
+        Some((g, j)) => Err(PyRuntimeError::new_err(format!("foot_marks: {} and {} cells, room for {}", g.0, g.1, j.7))),
+        None => Ok(got),
+    }
+}
+
+/// Copies lists of cells: (to, from, how many int64) for each.
+#[pyfunction]
+fn foot_copies(lists: Vec<(u64, u64, i64)>, stream: u64) -> PyResult<()> {
+    let c = core()?;
+    for (dst, src, n) in lists {
+        if n > 0 {
+            c.driver.copy(dst, src, 8 * n as usize, stream).map_err(PyRuntimeError::new_err)?;
+        }
+    }
+    Ok(())
+}
+
+/// foot_count for many lists, in this order: (idx, n, occ, bits, by) for each.
+#[pyfunction]
+fn foot_counts(lists: Vec<(u64, i64, u64, u64, f32)>, stream: u64) -> PyResult<()> {
+    lists.into_iter().try_for_each(|(idx, n, occ, bits, by)| foot_count(idx, n, occ, bits, by, stream))
+}
+
 /// Adds `by` to occ for each cell in idx (n,) int64, once for each cell also when the list has it more than once. bits as in foot_mark.
 #[pyfunction]
 fn foot_count(idx: u64, n: i64, occ: u64, bits: u64, by: f32, stream: u64) -> PyResult<()> {
@@ -527,5 +582,8 @@ fn pcbroute_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(search_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(foot_mark, m)?)?;
     m.add_function(wrap_pyfunction!(foot_count, m)?)?;
+    m.add_function(wrap_pyfunction!(foot_marks, m)?)?;
+    m.add_function(wrap_pyfunction!(foot_copies, m)?)?;
+    m.add_function(wrap_pyfunction!(foot_counts, m)?)?;
     Ok(())
 }

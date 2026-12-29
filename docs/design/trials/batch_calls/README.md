@@ -60,3 +60,19 @@ The core now does the smaller vias and the pairs with a gap too (`pair_grow` and
 | `zynq-som-pinguz` | 0 of 3430 | 0 of 10 187 | 2.74 to 1.39 ms |
 
 These batches still use the small steps: guides, widened tracks, a clearance between two groups of nets, and the second net of a pair beside its partner.
+
+## The third part: the footprints of a batch
+
+A [footprint](../core_footprints/README.md) is the list of cells that a connection closes for other nets. After the first two parts, the card had no work in 44 % of the time (mean of the four boards). On `zynq-som-pinguz` and `cm4-baseboard`, more than half of
+that time was in the footprints: the core made them one connection at a time and waited for the card after each one.
+
+Now the core makes the footprints of a batch together, with one wait (`foot_marks`), and corrects all counts in one call (`foot_counts`). A [check](same_feet.py) did each update of a real run in both ways, for 70 s on each board:
+
+| Board | Updates | Counts or cells that differ | Time per update |
+|---|---|---|---|
+| `cm4-baseboard` | 2074 | 0 | 5.04 to 4.13 ms |
+| `ottercast-audio-v2` | 7539 | 0 | 0.90 to 0.66 ms |
+| `zynq-som-pinguz` | 3549 | 0 | 3.17 to 2.18 ms |
+| `pocketmage-v36-keyboard` | 10 274 | 0 | 0.70 to 0.48 ms |
+
+Nets with a required width and connections with smaller vias still use the small steps.

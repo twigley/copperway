@@ -143,7 +143,7 @@ SPARE_MISSES = 12  # tries in a row without a gain before that ends
 SPARE_LEARN = 0.4  # what a path that rips others adds to the cost of its cells, for the next tries
 SPARE_TIDY = 1.5  # it leaves this many times as long as the clean-up passes took, for the same passes on its result
 PATIENCE = 100  # negotiation rounds without a new best before it stops (at least; see run)
-BATCH_CORE = os.environ.get("COPPERWAY_BATCH", "1") != "0"  # the costs of a batch in one call of the compiled core (0: as before)
+BATCH_CORE = os.environ.get("COPPERWAY_BATCH", "1") != "0"  # the costs and the footprints of a batch in one call of the compiled core (0: as before)
 STANDSTILL = 300  # the longest such wait with more than NUDGE_MAX conflicts left: a new negotiation does better (#84)
 KICAD_S = 120.0  # all calls of KiCad's DRC share as long as the budget, at least this many seconds (`needed`: a check may get more)
 REPAIR_S = 60.0  # seconds after which no new repair of what KiCad's DRC finds starts, once each kind had a turn
@@ -228,6 +228,7 @@ def _box_max(t: torch.Tensor, e: int, pad: bool = True) -> torch.Tensor:
 
 class Router:
     apart: Apart | None = None  # clearances between two groups of nets, for the routed copper (apart.py)
+    _later: list | None = None  # the counts of footprints that wait for one call of the core (_refresh_all)
     small: small_via.SmallVias | None = None  # smaller vias, once an open connection needed one
 
     @staticmethod
@@ -989,11 +990,11 @@ class Router:
             self._bits = torch.zeros((self.g.L * HW + 31) // 32 + (HW + 31) // 32, dtype=torch.int32, device=self.dev)
         return pc
 
-    def _foot_marked(self, j):
-        """_job_foot in one step of the core (kernels.cu foot_mark): the same cells, in no order. None: not for this one."""
+    def _foot_rows(self, j):
+        """What the core needs to make j's footprint: its rows, the table of offsets, the longest list in it, and the room for the cells.
+        None: not for this one."""
         g, k, P = self.g, j["net"], j["path"]
-        pc = self._foot_core()
-        if pc is None or not len(P) or self.must[k] or self._small(j) or (j.get("step") is not None and j["step"][0] is P):
+        if not len(P) or self.must[k] or self._small(j) or (j.get("step") is not None and j["step"][0] is P):
             return None
         ci = int(g.net_cls[k])
         key = ci, self.width[k] if self.extra[k] else None
@@ -1012,14 +1013,54 @@ class Router:
             rows[:len(P), 3] = j["wide"][1]
         h, w = np.ptp(rows[:, 1]) + 2 * reach + 1, np.ptp(rows[:, 2]) + 2 * reach + 1  # (all cells lie in this box)
         cap = int(min(g.L * h * w, max(len(P) * n[:3].max() + len(V) * g.L * n[5], len(P) * n[3:5].max() + len(V) * n[6])))
+        return rows, head, int(n.max()), cap
+
+    def _foot_marked(self, j):
+        """_job_foot in one step of the core (kernels.cu foot_mark): the same cells, in no order. None: not for this one."""
+        g, k, pc = self.g, j["net"], self._foot_core()
+        if pc is None or (made := self._foot_rows(j)) is None:
+            return None
+        rows, head, longest, cap = made
         out = torch.empty(2 * cap, dtype=torch.int64, device=self.dev)
         rt = torch.as_tensor(rows, device=self.dev)
         count = torch.zeros(2, dtype=torch.int32, device=self.dev)
-        own = g.owner_t[ci]
-        nt, nv = pc.foot_mark(rt.data_ptr(), len(rows), head.data_ptr(), int(n.max()), own.data_ptr(), own.dtype == torch.int16,
+        own = g.owner_t[int(g.net_cls[k])]
+        nt, nv = pc.foot_mark(rt.data_ptr(), len(rows), head.data_ptr(), longest, own.data_ptr(), own.dtype == torch.int16,
                               out.data_ptr(), cap, count.data_ptr(), self._bits.data_ptr(), int(k), g.L, g.H, g.W,
                               torch.cuda.current_stream().cuda_stream)
         return out[:nt].clone(), out[cap:cap + nv].clone()  # (a copy: the room for the worst case goes back)
+
+    def _mark_feet(self, pc, jobs) -> None:
+        """_foot_marked for many connections, with one wait for the card for each group. Fills each connection's cache."""
+        group, room = [], 0
+        for j in jobs:
+            if (made := self._foot_rows(j)) is None:
+                continue
+            if group and room + 2 * made[3] > 8_000_000:  # (64 MB)
+                self._mark_group(pc, group, room)
+                group, room = [], 0
+            group.append((j, *made))
+            room += 2 * made[3]
+        if group:
+            self._mark_group(pc, group, room)
+
+    def _mark_group(self, pc, group, room: int) -> None:
+        g, stream, todo, words, at = self.g, torch.cuda.current_stream().cuda_stream, [], 0, 0
+        out = torch.empty(room, dtype=torch.int64, device=self.dev)
+        for j, rows, head, longest, cap in group:
+            own = g.owner_t[int(g.net_cls[j["net"]])]
+            todo.append((words, len(rows), head.data_ptr(), longest, own.data_ptr(), int(j["net"]), out.data_ptr() + 8 * at, cap))
+            words, at = words + rows.size, at + 2 * cap
+        host = np.concatenate([m[1].ravel() for m in group] + [np.zeros(2 * len(group), np.int32)])
+        dev = torch.empty(len(host), dtype=torch.int32, device=self.dev)
+        sizes = pc.foot_marks(host.ctypes.data, len(host), dev.data_ptr(), words, todo, g.owner_t.dtype == torch.int16, self._bits.data_ptr(),
+                              g.L, g.H, g.W, stream)
+        lists = []  # (a copy: the room for the worst case goes back)
+        for (j, *_), (*_, src, cap), n in zip(group, todo, sizes):
+            foot = tuple(torch.empty(x, dtype=torch.int64, device=self.dev) for x in n)
+            lists += [(foot[0].data_ptr(), src, n[0]), (foot[1].data_ptr(), src + 8 * cap, n[1])]
+            j["_foot"] = (j["path"], foot)
+        pc.foot_copies(lists, stream)
 
     def _refresh(self, nets):
         t0 = time.monotonic()
@@ -1099,7 +1140,11 @@ class Router:
             raise
 
     def _refresh_all(self, nets):
-        self._prefetch_foot([j for k in nets for j in self.by_net.get(k, [])])
+        jobs, pc = [j for k in nets for j in self.by_net.get(k, [])], self._foot_core()
+        self._later = [] if BATCH_CORE and hasattr(pc, "foot_marks") else None
+        if self._later is not None:
+            self._mark_feet(pc, [j for j in jobs if j["path"] is not None and not ((c := j.get("_foot")) is not None and c[0] is j["path"])])
+        self._prefetch_foot(jobs)
         for k in nets:
             old = self.foot.pop(k, None)
             if old is not None:
@@ -1110,6 +1155,9 @@ class Router:
                 self._count(k, f, 1.0)
             if self.apart is not None:
                 self.apart.refresh(k)
+        if self._later:  # all counts in one call
+            pc.foot_counts([(c.data_ptr(), len(c), *rest) for c, *rest in self._later], torch.cuda.current_stream().cuda_stream)
+        self._later = None
 
     def _count(self, k: int, f: tuple, sign: float) -> None:
         """Add net k's footprint f to the counts (sign 1), or take it out (-1)."""
@@ -1122,6 +1170,9 @@ class Router:
             if pc is not None:
                 for o, c, at in zip(occ, cells, (0, (self.g.L * self.g.H * self.g.W + 31) // 32)):
                     c = c.contiguous()
+                    if self._later is not None:
+                        self._later.append((c, o.data_ptr(), self._bits[at:].data_ptr(), sign))
+                        continue
                     pc.foot_count(c.data_ptr(), len(c), o.data_ptr(), self._bits[at:].data_ptr(), sign, torch.cuda.current_stream().cuda_stream)
                 continue
             for o, c in zip(occ, cells):

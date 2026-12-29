@@ -431,6 +431,12 @@ extern "C" __global__ void foot_clear(const long long *idx, long long n, unsigne
     const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (e < n) bits[idx[e] >> 5] = 0;
 }
+
+// foot_clear for a list whose length is only known on the card.
+extern "C" __global__ void foot_wipe(const long long *idx, const int *n, long long cap, unsigned *bits) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e < cap && e < *n) bits[idx[e] >> 5] = 0;
+}
 #endif
 
 #ifndef AFTER_LOADS  // Nvidia only: nobody has tried the tiles on an AMD card

@@ -114,30 +114,35 @@ def test_core_footprints_match_torch(monkeypatch):
     b = bmod.load(Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb")
     r = route.Router(b, 0.1, "cuda")
     calls = []
-    marked = route.Router._foot_marked
-    monkeypatch.setattr(route.Router, "_foot_marked", lambda self, j: calls.append(marked(self, j)) or calls[-1])
+    marked = route.Router._foot_rows
+    monkeypatch.setattr(route.Router, "_foot_rows", lambda self, j: calls.append(marked(self, j)) or calls[-1])
     r.run(iters=3, budget_s=120, log=lambda *_: None)
     assert any(c is not None for c in calls), "the core made no footprint"
     jobs = [j for j in r.jobs if j["path"] is not None]
     assert any(r.extra[j["net"]] for j in jobs), "the fixture should exercise a wider net"
     kept = r.occ_t.clone(), r.occ_v.clone()
 
-    def fresh(on):  # all footprints and counts from the paths alone
+    def fresh(on, batch=False):  # all footprints and counts from the paths alone
         monkeypatch.setattr(route, "FOOT_CORE", on)
+        monkeypatch.setattr(route, "BATCH_CORE", batch)
         r.foot = {}
         r.occ_t, r.occ_v = torch.zeros_like(r.occ_t), torch.zeros_like(r.occ_v)
         feet = []
         for j in jobs:
             j.pop("_foot", None)
-            feet.append([x.sort().values for x in r._job_foot(j)])
+            if not batch:
+                feet.append([x.sort().values for x in r._job_foot(j)])
         r._refresh_nets(sorted({j["net"] for j in jobs}))
+        if batch:
+            feet = [[x.sort().values for x in r._job_foot(j)] for j in jobs]
         return feet, r.occ_t, r.occ_v
 
-    old, new = fresh(False), fresh(True)
-    for a, c in zip(old[0], new[0]):
-        assert all(torch.equal(x, y) for x, y in zip(a, c))
-    assert torch.equal(old[1], new[1]) and torch.equal(old[2], new[2])
-    assert torch.equal(kept[0], new[1]) and torch.equal(kept[1], new[2])  # (and the run kept its counts right)
+    old = fresh(False)
+    for new in (fresh(True), fresh(True, batch=True)):
+        for a, c in zip(old[0], new[0], strict=True):
+            assert all(torch.equal(x, y) for x, y in zip(a, c))
+        assert torch.equal(old[1], new[1]) and torch.equal(old[2], new[2])
+        assert torch.equal(kept[0], new[1]) and torch.equal(kept[1], new[2])  # (and the run kept its counts right)
     assert int(r._bits.abs().max()) == 0
 
 

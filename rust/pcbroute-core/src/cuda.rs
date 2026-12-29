@@ -73,6 +73,14 @@ impl Cuda {
         }
     }
 
+    /// Queue a copy of `n` bytes on the card.
+    pub fn copy(&self, dst: u64, src: u64, n: usize, stream: u64) -> Result<(), String> {
+        unsafe {
+            ok(cu::cuCtxSetCurrent(self.ctx), "cuCtxSetCurrent")?;
+            ok(cu::cuMemcpyDtoDAsync_v2(dst, src, n, stream as cu::CUstream), "copy on the card")
+        }
+    }
+
     /// Queue `n` zero bytes.
     pub fn zero(&self, dst: u64, n: usize, stream: u64) -> Result<(), String> {
         unsafe {
