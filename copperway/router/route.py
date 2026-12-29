@@ -340,6 +340,7 @@ class Router:
         self.must = [math.ceil((w - r.track) / 2 / p - 1e-9) if (w := r.net_width.get(n, 0.0)) > r.track + 1e-9 else 0
                      for n in b.nets]
         self._zone: dict = {}  # net -> (H, W): beside its own pads, where it may narrow
+        self._zone_bits: dict = {}  # net -> its _zone and the same in bits, off the card (_in_escape)
         self.extra = [math.ceil((w - r.track) / 2 / p - 1e-9) if w > r.track else 0 for w in self.width]  # cells
         # pairs by name, and the pairs a rules file names (r.extra_pairs)
         named = _pairs(b.nets)
@@ -599,6 +600,15 @@ class Router:
                     z[c[:, 1], c[:, 2]] = True
             z = self._zone[k] = widen(z, math.ceil(max(w, NECK_REACH) / g.pitch))
         return z
+
+    def _in_escape(self, k: int, P: np.ndarray) -> np.ndarray:
+        """Which of the cells P (n, 3) lie in _escape(k), without the card (one bit for each cell of the board is kept)."""
+        z = self._escape(k)
+        have = self._zone_bits.get(k)
+        if have is None or have[0] is not z:
+            have = self._zone_bits[k] = z, np.packbits(z.cpu().numpy())
+        at = P[:, 1] * self.g.W + P[:, 2]
+        return (have[1][at >> 3] >> (7 - (at & 7)) & 1).astype(bool)
 
     def _levels(self, k: int, p: np.ndarray, wide=None) -> np.ndarray:
         """Per path cell: 0 only the neck width fits, 1 the normal width, 2 the net's own wider width (only where
@@ -994,7 +1004,7 @@ class Router:
         """What the core needs to make j's footprint: its rows, the table of offsets, the longest list in it, and the room for the cells.
         None: not for this one."""
         g, k, P = self.g, j["net"], j["path"]
-        if not len(P) or self.must[k] or self._small(j) or (j.get("step") is not None and j["step"][0] is P):
+        if not len(P) or (self.must[k] and not (BATCH_CORE and self.extra[k])) or self._small(j) or (j.get("step") is not None and j["step"][0] is P):
             return None
         ci = int(g.net_cls[k])
         key = ci, self.width[k] if self.extra[k] else None
@@ -1011,6 +1021,8 @@ class Router:
         rows[:len(P), :3], rows[len(P):, :3], rows[len(P):, 3] = P, V, 2
         if j.get("wide") is not None and j["wide"][0] is P:
             rows[:len(P), 3] = j["wide"][1]
+        if self.must[k]:  # (_levels_t: the required width everywhere but beside narrow pads)
+            rows[:len(P), 3] |= ~self._in_escape(k, P)
         h, w = np.ptp(rows[:, 1]) + 2 * reach + 1, np.ptp(rows[:, 2]) + 2 * reach + 1  # (all cells lie in this box)
         cap = int(min(g.L * h * w, max(len(P) * n[:3].max() + len(V) * g.L * n[5], len(P) * n[3:5].max() + len(V) * n[6])))
         return rows, head, int(n.max()), cap

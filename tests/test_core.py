@@ -60,6 +60,20 @@ def test_rust_core_matches_triton(shape):
     assert torch.equal(na, nb) and all(torch.equal(ca[b, :na[b]], cb[b, :nb[b]]) for b in range(B))
 
 
+def _wide_class(tmp_path):
+    """The fixture with a user class: a required track width, a larger clearance and a larger via."""
+    from pathlib import Path
+    src = Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb"
+    pro = json.loads(src.with_suffix(".kicad_pro").read_text())
+    ns = pro["net_settings"]
+    ns["classes"].append({"name": "Wide", "clearance": 0.3, "track_width": 0.8, "via_diameter": 2.0, "via_drill": 0.8})
+    ns["netclass_patterns"] = [{"netclass": "Wide", "pattern": x} for x in ("*VCC*", "*VPP*", "*PC-CLOCK*")]
+    out = tmp_path / src.name
+    out.write_text(src.read_text())
+    out.with_suffix(".kicad_pro").write_text(json.dumps(pro))
+    return out
+
+
 @pytest.mark.parametrize("hard", [False, True])
 @pytest.mark.parametrize("classes", [False, True])
 @pytest.mark.parametrize("pairs", [False, True])
@@ -71,14 +85,8 @@ def test_rust_costs_match_torch(monkeypatch, tmp_path, hard, classes, pairs):
     from copperway.router import route
     from copperway.router.route import Router
     src = Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb"
-    if classes:  # a user class: a required track width, a larger clearance and a larger via
-        pro = json.loads(src.with_suffix(".kicad_pro").read_text())
-        ns = pro["net_settings"]
-        ns["classes"].append({"name": "Wide", "clearance": 0.3, "track_width": 0.8, "via_diameter": 2.0, "via_drill": 0.8})
-        ns["netclass_patterns"] = [{"netclass": "Wide", "pattern": x} for x in ("*VCC*", "*VPP*", "*PC-CLOCK*")]
-        (tmp_path / src.name).write_text(src.read_text())
-        src = tmp_path / src.name
-        src.with_suffix(".kicad_pro").write_text(json.dumps(pro))
+    if classes:
+        src = _wide_class(tmp_path)
     b = bmod.load(src)
     r = Router(b, 0.1, "cuda")
     r.run(iters=3, budget_s=120, log=lambda *_: None)
@@ -105,13 +113,14 @@ def test_rust_costs_match_torch(monkeypatch, tmp_path, hard, classes, pairs):
 
 
 @pytest.mark.skipif(not hasattr(pc, "foot_mark"), reason="needs a pcbroute_core with foot_mark")
-def test_core_footprints_match_torch(monkeypatch):
+@pytest.mark.parametrize("classes", [False, True])
+def test_core_footprints_match_torch(monkeypatch, tmp_path, classes):
     """The footprints and the counts of the core are those of the torch code: a real board, some rounds in."""
     from pathlib import Path
 
     from copperway.router import board as bmod
     from copperway.router import route
-    b = bmod.load(Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb")
+    b = bmod.load(_wide_class(tmp_path) if classes else Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb")
     r = route.Router(b, 0.1, "cuda")
     calls = []
     marked = route.Router._foot_rows
@@ -120,6 +129,7 @@ def test_core_footprints_match_torch(monkeypatch):
     assert any(c is not None for c in calls), "the core made no footprint"
     jobs = [j for j in r.jobs if j["path"] is not None]
     assert any(r.extra[j["net"]] for j in jobs), "the fixture should exercise a wider net"
+    assert not classes or any(r.must[j["net"]] for j in jobs)
     kept = r.occ_t.clone(), r.occ_v.clone()
 
     def fresh(on, batch=False):  # all footprints and counts from the paths alone

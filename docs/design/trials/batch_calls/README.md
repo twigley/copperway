@@ -1,6 +1,6 @@
 # Trial: one call of the core for each batch
 
-Status: **added** (2026-12-29). The costs and the search of a batch take 14 to 39 % less time, and the paths stay the same. For developers.
+Status: **added** (2026-12-29). The negotiation is 1.6 to 4 times faster, and the paths stay the same. For developers.
 
 **The question.** The router works in batches of connections. For each batch, Python sent about 200 small jobs or more to the graphics card. Does the card wait for them, and can the compiled core do this work in one call?
 ([Issue 82](https://github.com/twigley/copperway/issues/82))
@@ -75,4 +75,22 @@ Now the core makes the footprints of a batch together, with one wait (`foot_mark
 | `zynq-som-pinguz` | 3549 | 0 | 3.17 to 2.18 ms |
 | `pocketmage-v36-keyboard` | 10 274 | 0 | 0.70 to 0.48 ms |
 
-Nets with a required width and connections with smaller vias still use the small steps.
+Nets with a required width still used the small steps, about 5 ms for each connection. Now the core makes them too. The same check:
+
+| Board | Updates | Counts or cells that differ | Time per update, before all of this part to now |
+|---|---|---|---|
+| `cm4-baseboard` | 2367 | 0 | 4.30 to 1.03 ms |
+| `zynq-som-pinguz` | 3808 | 0 | 3.11 to 1.09 ms |
+
+Connections with smaller vias still use the small steps.
+
+## All parts together
+
+The time for the same first batches of the negotiation, in a normal run on a laptop card (8 GB), one run each. "Before" is the version with the search in tiles, without this work and without the correction of the slow step for pairs:
+
+| Board | Batches | Before | Now | Faster |
+|---|---|---|---|---|
+| `cm4-baseboard` | 750 | 57.7 s | 14.3 s | 4.0 times |
+| `zynq-som-pinguz` | 4250 | 57.9 s | 36.0 s | 1.6 times |
+| `pocketmage-v36-keyboard` | 8000 | 59.9 s | 37.2 s | 1.6 times |
+| `ottercast-audio-v2` | 5750 | 58.8 s | 37.2 s | 1.6 times |
