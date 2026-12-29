@@ -119,3 +119,18 @@ A via may not stand too close to another via of the same net. Python made the li
 | `pocketmage-v36-keyboard` | 3526 | 0 | 0.60 to 0.54 ms |
 
 Two boards ran at the same time on one card, so these times are only for a comparison between the two ways.
+
+In a normal run with one board at a time, the first 25 s of the negotiation did this number of batches (one run each):
+
+| Board | Before | Now | More |
+|---|---|---|---|
+| `ottercast-audio-v2` | 3715 | 4276 | 15 % |
+| `zynq-som-pinguz` | 2907 | 3205 | 10 % |
+| `cm4-baseboard` | 1107 | 1150 | 4 % |
+| `pocketmage-v36-keyboard` | 4970 | 5045 | 1.5 % |
+
+## Dropped: reuse of the footprint of a net
+
+After a batch, the router joins the footprints of all connections of each changed net, up to about 100. We tried to reuse the part that did not change. All 12 163 joins of four real runs had the same cells, but the time did not improve: 0.289 to 0.282 ms on `ottercast-audio-v2`, and 0.02 ms more on the three other boards. The router joins all of them, as before.
+
+What is left outside the search is many small steps. None of them takes more than about 5 % of the loop on `zynq-som-pinguz` and `ottercast-audio-v2`. The search takes about 70 %.
