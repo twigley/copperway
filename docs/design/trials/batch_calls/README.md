@@ -134,3 +134,29 @@ In a normal run with one board at a time, the first 25 s of the negotiation did 
 After a batch, the router joins the footprints of all connections of each changed net, up to about 100. We tried to reuse the part that did not change. All 12 163 joins of four real runs had the same cells, but the time did not improve: 0.289 to 0.282 ms on `ottercast-audio-v2`, and 0.02 ms more on the three other boards. The router joins all of them, as before.
 
 What is left outside the search is many small steps. None of them takes more than about 5 % of the loop on `zynq-som-pinguz` and `ottercast-audio-v2`. The search takes about 70 %.
+
+## A whole round in one call
+
+Status: **added** (2026-12-30). The start of the negotiation takes 3 to 16 % less time, and the routes stay the same.
+
+Python still did the work between the batches: it made the lists for the card, read the paths back and changed the footprints of each net. `route_batches` in `rust/pcbroute-core/src/rounds.rs` now does all batches in a row that it can.
+The core keeps the paths, the vias and the footprints of the nets in the call. Python (`copperway/router/rounds.py`) gives it the connections and gets the results at the end.
+
+- **Less work for nets with many connections.** The core changes only the footprints near a new path. Before, each batch took the whole net out of the counts and put it back.
+- **No wait for the end of a search.** The core puts the next passes in the queue before it reads if the search is at its end.
+- **Still one batch at a time from Python:** board-sized windows, guides, a clearance between groups of nets, and via neck rules.
+- `COPPERWAY_ROUND=0` turns it off. An older core package does not have the call, and then the router works as before.
+
+**The answers.** The [check](same_rounds.py) does each round of a real run in both ways from the same state. No path, footprint, count or mark of a blocked connection differs on four boards.
+
+**The speed.** [The time](speed.py) to the same number of searches at the start of a normal run (about 25 s), one laptop card (8 GB), one run each. The routes are the same after each round, so the two runs do the same work.
+
+| Board | Searches | Before | Now | Less time |
+|---|---|---|---|---|
+| `ottercast-audio-v2` | 4473 | 25.0 s | 21.1 s | 16 % |
+| `pocketmage-v36-keyboard` | 5221 | 25.0 s | 22.2 s | 11 % |
+| `zynq-som-pinguz` | 3485 | 25.6 s | 23.0 s | 10 % |
+| `cm4-baseboard` | 1630 | 25.5 s | 24.7 s | 3 % |
+
+The rule, written before the work, was: the same answers, and at least 10 % less time on three of four boards.
+The search call is now about 80 % of the time of the negotiation. `cm4-baseboard` gains little at the start, because its large windows keep the card busy.

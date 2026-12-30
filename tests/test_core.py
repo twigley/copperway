@@ -156,6 +156,59 @@ def test_core_footprints_match_torch(monkeypatch, tmp_path, classes):
     assert int(r._bits.abs().max()) == 0
 
 
+@pytest.mark.skipif(not hasattr(pc, "route_batches"), reason="needs a pcbroute_core with route_batches")
+@pytest.mark.parametrize("kind", ["plain", "classes", "gap"])
+def test_a_round_in_the_core_gives_the_same_board(monkeypatch, tmp_path, kind):
+    """rounds.run and one batch at a time: the same paths, footprints, counts and marks after some rounds of a real board."""
+    import numpy as np
+    from pathlib import Path
+
+    from copperway.router import board as bmod
+    from copperway.router import rounds, route
+    path = _wide_class(tmp_path) if kind == "classes" else Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb"
+    run, done = rounds.run, []
+    monkeypatch.setattr(rounds, "run", lambda *a: done.append(run(*a)) or done[-1])
+
+    def routed(on):
+        monkeypatch.setattr(rounds, "ON", on)
+        r = route.Router(bmod.load(path), 0.1, "cuda")
+        if kind == "gap":
+            a, c = [k for k in r.by_net if not r.must[k]][:2]
+            r.gap[a], r.gap[c] = (c, 4.3), (a, 4.3)
+            r.b.rules.pair_gap[r.b.nets[a]] = r.b.rules.pair_gap[r.b.nets[c]] = 0.3
+        jobs = list(r.jobs)
+        for it in range(6):
+            r.route_batch(jobs, 0.5 * 1.6 ** it, apart=it > 0)
+            if it == 0:
+                r._refresh({j["net"] for j in jobs})
+        return r
+    old, new = routed(False), routed(True)
+    assert sum(n for n, _ in done) > 20, "the core did no round"
+    for a, b in zip(old.jobs, new.jobs, strict=True):
+        assert (a["path"] is None) == (b["path"] is None) and a.get("unreachable") == b.get("unreachable") and a["tries"] == b["tries"]
+        assert (a.get("blocked") or [0] * 5)[4] == (b.get("blocked") or [0] * 5)[4]
+        if a["path"] is not None:
+            assert np.array_equal(a["path"], b["path"]) and np.array_equal(old._vias(a), new._vias(b))
+            assert all(torch.equal(x.sort().values, y.sort().values) for x, y in zip(old._job_foot(a), new._job_foot(b)))
+    assert torch.equal(old.occ_t, new.occ_t) and torch.equal(old.occ_v, new.occ_v)
+    assert int(new._bits.abs().max()) == 0
+    # a full card inside the call: the counts are as before it
+    counts = new.occ_t.clone(), new.occ_v.clone()
+    pc_run = pc.route_batches
+
+    class Full:
+        def __getattr__(self, name):
+            return getattr(pc, name)
+
+        def route_batches(self, *a):
+            pc_run(*a)
+            raise torch.OutOfMemoryError("full")
+    b = [[[new.jobs[0]], *[new.jobs[0]["win"][x + 1] - new.jobs[0]["win"][x] for x in (0, 2)]]]
+    with pytest.raises(torch.OutOfMemoryError):
+        run(new, Full(), b, 1.0, False, lambda: True)
+    assert torch.equal(counts[0], new.occ_t) and torch.equal(counts[1], new.occ_v)
+
+
 @pytest.mark.skipif(not hasattr(pc, "relax_tiles"), reason="needs a pcbroute_core with relax_tiles")
 @pytest.mark.parametrize("shape", [(1, 1, 7, 5), (3, 2, 40, 63), (2, 4, 130, 257), (1, 8, 300, 129), (5, 6, 64, 96)])
 @pytest.mark.parametrize("seed", range(4))
