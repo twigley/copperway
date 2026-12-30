@@ -159,4 +159,13 @@ The core keeps the paths, the vias and the footprints of the nets in the call. P
 | `cm4-baseboard` | 1630 | 25.5 s | 24.7 s | 3 % |
 
 The rule, written before the work, was: the same answers, and at least 10 % less time on three of four boards.
+**Whole runs** of 300 s, one for each version: all rounds that both runs did are the same (586 and 451).
+
+| Board | The same rounds | Faster | Open connections |
+|---|---|---|---|
+| `ottercast-audio-v2` | 240 s to 203 s | 1.18 times | 22 to 19 |
+| `zynq-som-pinguz` | 240 s to 213 s | 1.13 times | 31 to 27 |
+
+On `ottercast-audio-v2` the negotiation then stopped at its standstill, and the router had time for 20 more tries in place of 7. One run does not prove a gain in open connections.
+
 The search call is now about 80 % of the time of the negotiation. `cm4-baseboard` gains little at the start, because its large windows keep the card busy.
