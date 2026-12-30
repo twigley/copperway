@@ -159,6 +159,7 @@ The core keeps the paths, the vias and the footprints of the nets in the call. P
 | `cm4-baseboard` | 1630 | 25.5 s | 24.7 s | 3 % |
 
 The rule, written before the work, was: the same answers, and at least 10 % less time on three of four boards.
+
 **Whole runs** of 300 s, one for each version: all rounds that both runs did are the same (586 and 451).
 
 | Board | The same rounds | Faster | Open connections |
@@ -169,3 +170,34 @@ The rule, written before the work, was: the same answers, and at least 10 % less
 On `ottercast-audio-v2` the negotiation then stopped at its standstill, and the router had time for 20 more tries in place of 7. One run does not prove a gain in open connections.
 
 The search call is now about 80 % of the time of the negotiation. `cm4-baseboard` gains little at the start, because its large windows keep the card busy.
+
+## The card works while the computer prepares
+
+Status: **added** (2026-12-30). The negotiation does 1.7 to 1.9 times as many rounds as before the call for a whole round, and 64.6 to 58.4 connections stay open on four boards.
+
+**What the card waited for.** We [measured each kernel and each gap](passes.py). The card had no work in about 27 % of the time. And in the search, most of the card did nothing: a pass without work took 2 to 4 µs, but a pass with work took about 75 µs, however few tiles had work. Each pass waited for one long chain of steps in a tile.
+
+**The changes:**
+
+- **Four scans of a tile at the same time.** A tile has 128 threads and not 32, and it does not read its cells a second time (`tile_relax` in `kernels.cu`). This is the largest gain: 1.2 to 1.5 times.
+- **The next batch gets ready while the card searches.** This is possible when the two batches have no net in common.
+- **No wait for the sizes of new footprints.** The counts use them on the card, and the sizes come back later.
+- **One copy for all results of a round**, in place of about 300. The router joins the footprints of a net only if a later step asks for them.
+- **The walk back to the start** reads the cells around it in one block (`tile_walk`).
+
+**A margin for rounding.** The search leaves out cells that cannot be on a better path. With four scans at the same time, two runs of one board gave different routes: rounding sometimes left out a cell on a path that is as good as the best one. The search now keeps cells within 0.003 % of the best cost. After this, five versions of the kernel gave the same routes.
+
+**Correct.** On real batches, the path of each connection is [the path of the full search](same_cost.py): 1896 of 1896 connections on three boards.
+
+**The comparison.** The margin changes the choice between paths of equal cost, so the routes are not those of before. Four boards, five orders, 300 s, one laptop card (8 GB), against the version before the call for a whole round. The rows are in [rows_round.jsonl](rows_round.jsonl).
+
+| Board | Rounds, mean | Open in each order, before | Open in each order, now | Open, mean |
+|---|---|---|---|---|
+| `zynq-som-pinguz` | 428 to 792 | 22, 26, 35, 29, 17 | 25, 24, 20, 21, 24 | 25.8 to 22.8 |
+| `cm4-baseboard` | 511 to 886 | 5, 10, 11, 9, 8 | 7, 4, 10, 9, 8 | 8.6 to 7.6 |
+| `ottercast-audio-v2` | 598 to 1129 | 20, 22, 20, 21, 27 | 20, 20, 21, 19, 18 | 22.0 to 19.6 |
+| `pocketmage-v36-keyboard` | not comparable | 8, 10, 8, 7, 8 | 8, 8, 9, 9, 8 | 8.2 to 8.4 |
+| Together | | | | **64.6 to 58.4** |
+
+The rule, written before the last four orders, was: the total is not higher, and no board fails the limits of [the protocol](../../BENCHMARK_PROTOCOL.md). **It passes.** The gain of 10 % in open connections is near the noise of such a comparison, so only the speed is sure.
+Routing errors: 17.8 to 18.2 on average for the four boards together. `ottercast-audio-v2` had one error (`starved_thermal`) in one of five runs, and none before.
