@@ -8,6 +8,7 @@ import torch
 
 from copperway.router import board as bmod
 from copperway.router import grid
+from copperway.router import rounds
 from copperway.router import route as rmod
 from copperway.router.route import Router
 
@@ -34,8 +35,18 @@ def _walled(tmp_path):
 
 
 def _counted(monkeypatch):
-    """Count the connections that route.search gets."""
+    """Count the connections that route.search gets, or that the core searches in rounds.run."""
     seen = []
+    run = rounds.run
+
+    def counting_run(r, pc, batches, *a):
+        was = r.prof["blocked_skips"]
+        out = run(r, pc, batches, *a)
+        jobs = [j for b, _, _ in batches[:out[0]] for j in b]
+        assert len(jobs) == 1  # (so a skip is a skip of this one)
+        seen.extend(jobs if r.prof["blocked_skips"] == was else [])
+        return out
+    monkeypatch.setattr(rounds, "run", counting_run)
     real = rmod.search
 
     def counting(g, jobs, *a, **k):
