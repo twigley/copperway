@@ -636,6 +636,46 @@ extern "C" __global__ void own_out(const long long *idx, long long n, const int 
     O[(((long long)b * planes + l) * Hb + i) * Wb + j] = __fsub_rn(occ[f], 1.0f);
 }
 
+// Many lists of cells in one launch (rounds.rs). A row of `lists`: address, end when all lists lie one after the other, job.
+__device__ __forceinline__ long long listed(const long long *lists, int n, long long e, int *job) {
+    int a = 0, z = n - 1;
+    while (a < z) {
+        const int m = (a + z) / 2;
+        if (e < lists[3 * m + 1]) z = m; else a = m + 1;
+    }
+    *job = (int)lists[3 * a + 2];
+    return ((const long long *)lists[3 * a])[e - (a ? lists[3 * a - 2] : 0)];
+}
+
+// foot_count and foot_clear for the lists of one net: a cell counts once, also when two lists have it.
+extern "C" __global__ void lists_count(const long long *lists, int n, float *occ, unsigned *bits, float by) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= lists[3 * n - 2]) return;
+    int job;
+    const long long c = listed(lists, n, e, &job);
+    const unsigned bit = 1u << (c & 31);
+    if (!(atomicOr(bits + (c >> 5), bit) & bit)) occ[c] = __fadd_rn(occ[c], by);
+}
+
+extern "C" __global__ void lists_clear(const long long *lists, int n, unsigned *bits) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    int job;
+    if (e < lists[3 * n - 2]) bits[listed(lists, n, e, &job) >> 5] = 0;
+}
+
+// own_out for all jobs of a batch.
+extern "C" __global__ void lists_out(const long long *lists, int n, const int *jobs, const float *occ, float *O, int planes, int H, int W, int Hb,
+                                     int Wb) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x, HW = (long long)H * W;
+    if (e >= lists[3 * n - 2]) return;
+    int b;
+    const long long f = listed(lists, n, e, &b), l = f / HW, rem = f % HW;
+    const int *jb = jobs + b * 10;
+    const int i = (int)(rem / W) - jb[0], j = (int)(rem % W) - jb[1];
+    if (i < 0 || i >= jb[2] || j < 0 || j >= jb[3]) return;
+    O[(((long long)b * planes + l) * Hb + i) * Wb + j] = __fsub_rn(occ[f], 1.0f);
+}
+
 // A differential pair with a gap: the other half is one more net near each cell `at` (n rows: layer, row, column in the window of job b) of
 // its path, at the m offsets `off`, but not on `free` (H, W: beside the pads of the pair). pair_grow first puts the counts, grown by d cells, in P.
 // pair_near reads P and writes O, so a cell counts once.

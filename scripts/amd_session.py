@@ -705,7 +705,7 @@ CRATE = ROOT / "rust" / "pcbroute-core"
 def source_hash() -> int:
     """As lib.rs source_hash(): FNV-1a over the sources of the core, without carriage returns."""
     h = 0xcbf29ce484222325
-    for n in ("lib.rs", "cuda.rs", "hip.rs", "hip_prelude.h", "kernels.cu"):
+    for n in ("lib.rs", "rounds.rs", "cuda.rs", "hip.rs", "hip_prelude.h", "kernels.cu"):
         for b in (CRATE / "src" / n).read_bytes().replace(b"\r", b""):
             h = (h ^ b) * 0x100000001b3 & 0xffffffffffffffff
     return h

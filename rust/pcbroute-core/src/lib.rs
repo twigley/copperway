@@ -99,6 +99,9 @@ struct Batch {
     bound: Function,
     slack: Function,
     pack: Function,
+    lists_count: Function,
+    lists_clear: Function,
+    lists_out: Function,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
 unsafe impl Send for Core {}
@@ -121,7 +124,8 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
         Driver::Cuda(_) => Some(Batch { counts: func("window_counts")?, own_out: func("own_out")?,
                                         pair_grow: func("pair_grow")?, pair_near: func("pair_near")?, no_via: func("no_via")?, near_via: func("near_via")?, start: func("tile_start")?,
                                         source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")?, wipe: func("foot_wipe")?,
-                                        bound: func("tile_bound")?, slack: func("tile_slack")?, pack: func("tile_pack")? }),
+                                        bound: func("tile_bound")?, slack: func("tile_slack")?, pack: func("tile_pack")?,
+                                        lists_count: func("lists_count")?, lists_clear: func("lists_clear")?, lists_out: func("lists_out")? }),
         Driver::Hip(_) => None,
     };
     Ok(Core { foot, tiles, batch, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
@@ -163,7 +167,7 @@ fn compile_cuda(arch: String) -> PyResult<String> {
 /// FNV-1a over the source files, without carriage returns, computed by the compiler.
 #[allow(long_running_const_eval)]
 const SOURCE_HASH: u64 = {
-    let files = [include_bytes!("lib.rs").as_slice(), include_bytes!("cuda.rs"), include_bytes!("hip.rs"),
+    let files = [include_bytes!("lib.rs").as_slice(), include_bytes!("rounds.rs"), include_bytes!("cuda.rs"), include_bytes!("hip.rs"),
                  include_bytes!("hip_prelude.h"), include_bytes!("kernels.cu")];
     let (mut h, mut f) = (0xcbf29ce484222325u64, 0);
     while f < files.len() {
@@ -211,6 +215,8 @@ fn scan_fn(c: &Core, dy: i32, dx: i32) -> PyResult<Function> {
 macro_rules! args {
     ($($v:ident),*) => { &mut [$(&mut $v as *mut _ as *mut c_void),*] };
 }
+
+mod rounds; // (after the macro, which it uses)
 
 /// The GPU architecture the kernels were built for (compiles them on first call).
 #[pyfunction]
@@ -393,6 +399,16 @@ fn costs_batch(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
                pairs: Vec<(i32, i32, i64, i64, i64, i64, u64)>, p: u64, occ_t: u64, occ_v: u64, o: u64, ov: u64,
                hist: u64, layer_cost: u64, owner_t: u64, owner_n: u64, tht: u64, z: u64, c_: u64, cv: u64, l: i32, h: i32,
                w: i32, hb: i32, wb: i32, pres: f32, via_cost: f32, hard: bool, i16: bool, stream: u64) -> PyResult<()> {
+    costs_words(host, words, dev, b, n_no, own, [(0, 0, 0); 2], pairs, p, occ_t, occ_v, o, ov, hist, layer_cost, owner_t, owner_n, tht, z, c_, cv,
+                l, h, w, hb, wb, pres, via_cost, hard, i16, stream)
+}
+
+/// costs_batch; lists: the footprints as tables for lists_out (kernels.cu) in the words, for tracks and for vias: (word, how many lists, cells).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn costs_words(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32, u64, i64, u64, i64)>, lists: [(i64, i32, i64); 2],
+               pairs: Vec<(i32, i32, i64, i64, i64, i64, u64)>, p: u64, occ_t: u64, occ_v: u64, o: u64, ov: u64,
+               hist: u64, layer_cost: u64, owner_t: u64, owner_n: u64, tht: u64, z: u64, c_: u64, cv: u64, l: i32, h: i32,
+               w: i32, hb: i32, wb: i32, pres: f32, via_cost: f32, hard: bool, i16: bool, stream: u64) -> PyResult<()> {
     let c = core()?;
     let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
     c.driver.write(dev, host, 4 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
@@ -405,6 +421,10 @@ fn costs_batch(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
             let mut job_ = job;
             foot_launch(c, f.own_out, n, stream, args!(idx, n, jb, occ, out, job_, planes, h_, w_, hb_, wb_))?;
         }
+    }
+    for ((at, mut n, total), mut occ, mut out, mut planes) in [(lists[0], occ_t, o, l), (lists[1], occ_v, ov, 1)] {
+        let mut t = dev + 4 * at as u64;
+        foot_launch(c, f.lists_out, total, stream, args!(t, n, jb, occ, out, planes, h_, w_, hb_, wb_))?;
     }
     for (mut job, d, at, n, off, m, mut free) in pairs {
         let (mut p_, mut from, mut to, mut grow) = (p, o, p, d);
@@ -450,6 +470,16 @@ fn near_vias(dev: u64, b: i64, lists: Vec<(i64, i64, i64, i64)>, hb: i32, wb: i3
 fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64, cv: u64, flags: u64, out: u64, b: i64, l: i64, h: i64, w: i64,
                 t: i64, n_src: i64, n_old: i64, most: i32, first: i64, more: i64, max_iter: i64, maxlen: i64, tie: f32, stream: u64)
                 -> PyResult<(i64, Py<PyBytes>, Py<PyBytes>)> {
+    let (passes, words) = search_words(host, words, dev, d, c_, cv, flags, out, b, l, h, w, t, n_src, n_old, most, first, more, max_iter, maxlen, tie, stream)?;
+    let raw: Vec<u8> = words.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let (raw, paths) = raw.split_at(32 * b as usize);
+    Ok((passes, PyBytes::new(py, raw).unbind(), PyBytes::new(py, paths).unbind()))
+}
+
+/// search_tiles: the passes, then the head and the cells of the paths in one list.
+#[allow(clippy::too_many_arguments)]
+fn search_words(host: u64, words: i64, dev: u64, d: u64, c_: u64, cv: u64, flags: u64, out: u64, b: i64, l: i64, h: i64, w: i64, t: i64, n_src: i64,
+                n_old: i64, most: i32, first: i64, more: i64, max_iter: i64, maxlen: i64, tie: f32, stream: u64) -> PyResult<(i64, Vec<i64>)> {
     let c = core()?;
     let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
     let columns = b * ((h + 31) / 32) * ((w + 31) / 32);
@@ -504,9 +534,7 @@ fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64
             }
         }
     }
-    let raw: Vec<u8> = words.iter().flat_map(|x| x.to_le_bytes()).collect();
-    let (raw, paths) = raw.split_at(32 * n);
-    Ok((passes, PyBytes::new(py, raw).unbind(), PyBytes::new(py, paths).unbind()))
+    Ok((passes, words))
 }
 
 fn foot_launch(c: &Core, f: Function, n: i64, stream: u64, args: &mut [*mut c_void]) -> PyResult<()> {
@@ -626,5 +654,6 @@ fn pcbroute_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(foot_marks, m)?)?;
     m.add_function(wrap_pyfunction!(foot_copies, m)?)?;
     m.add_function(wrap_pyfunction!(foot_counts, m)?)?;
+    m.add_function(wrap_pyfunction!(rounds::route_batches, m)?)?;
     Ok(())
 }

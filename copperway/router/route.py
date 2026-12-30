@@ -59,6 +59,7 @@ from . import chosen as chosen_mod
 from . import copper_rules
 from . import core as _core
 from . import guides as guides_mod
+from . import rounds as rounds_mod
 from . import grid as gridmod
 from . import small_via
 from .grid import BLOCKED, FREE, GROUND, INF, SQ2, Grid, pad_dist, search, widen
@@ -397,7 +398,8 @@ class Router:
         self.occ_v = torch.zeros((H * W,), device=dev)
         self.occ_up = (torch.zeros_like(self.occ_t), torch.zeros_like(self.occ_v)) if any(self.low) and not all(self.low) else None
         self.foot: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
-        self._bits, self._heads = None, {}  # (_foot_core, _foot_marked)
+        self._bits, self._heads = None, {}  # (_foot_core, _head)
+        self._tht32 = None  # tht_np as int32 (rounds.py)
         self.apart = Apart(self) if r.apart else None
         self.prof = {"costs_s": 0.0, "search_s": 0.0, "foot_s": 0.0, "blocked_skips": 0}
         # guides (router/guides.py): nets routed first, nets held once routed, and where a net's tracks and vias
@@ -1003,22 +1005,26 @@ class Router:
             self._bits = torch.zeros((self.g.L * HW + 31) // 32 + (HW + 31) // 32, dtype=torch.int32, device=self.dev)
         return pc
 
+    def _head(self, j):
+        """The offsets of connection j's footprint in one table: its key, and (the table on the card, the lengths of its lists, their reach)."""
+        k = j["net"]
+        ci, O = int(self.g.net_cls[k]), self._offs(j)
+        key = ci, self.width[k] if self.extra[k] else None, self._small(j)
+        if key not in self._heads or self._heads[key][0] is not O:
+            wide = self._wide_kernels(ci, self.width[k]) if self.extra[k] else (O["track"][:0], O["track"][:0])
+            lists = [x.cpu().numpy() for x in (O["neck"], O["track"], wide[0], O["via_track"], wide[1], O["track_via"], O["via_via"])]
+            n = np.array([len(x) for x in lists])
+            head = np.concatenate([np.stack([np.cumsum(n) - n, n], 1), *lists]).astype(np.int32)
+            self._heads[key] = O, (torch.as_tensor(head, device=self.dev), n, max(int(np.abs(x).max()) for x in lists if len(x)))
+        return key, self._heads[key][1]
+
     def _foot_rows(self, j):
         """What the core needs to make j's footprint: its rows, the table of offsets, the longest list in it, and the room for the cells.
         None: not for this one."""
         g, k, P = self.g, j["net"], j["path"]
         if not len(P) or (self.must[k] and not (BATCH_CORE and self.extra[k])) or self._small(j) or (j.get("step") is not None and j["step"][0] is P):
             return None
-        ci = int(g.net_cls[k])
-        key = ci, self.width[k] if self.extra[k] else None
-        if key not in self._heads or self._heads[key][0] is not self.koff[ci]:
-            O = self.koff[ci]
-            wide = self._wide_kernels(ci, self.width[k]) if self.extra[k] else (O["track"][:0], O["track"][:0])
-            lists = [x.cpu().numpy() for x in (O["neck"], O["track"], wide[0], O["via_track"], wide[1], O["track_via"], O["via_via"])]
-            n = np.array([len(x) for x in lists])
-            head = np.concatenate([np.stack([np.cumsum(n) - n, n], 1), *lists]).astype(np.int32)
-            self._heads[key] = O, torch.as_tensor(head, device=self.dev), n, max(int(np.abs(x).max()) for x in lists if len(x))
-        _, head, n, reach = self._heads[key]
+        _, (head, n, reach) = self._head(j)
         V = self._vias(j)
         rows = np.zeros((len(P) + len(V), 4), np.int32)
         rows[:len(P), :3], rows[len(P):, :3], rows[len(P):, 3] = P, V, 2
@@ -1405,8 +1411,26 @@ class Router:
                     break
             else:
                 batches.append([[j], h, w])
-        out = 0
+        out, done = 0, 0
+        # the compiled core does all batches in a row that it can (rounds.py)
+        pc = rounds_mod.core(self) if apart and not hard and not couple and not self.oom and self.on_batch is None else None
+        mine = [pc is not None and not self._long(b[0]) and rounds_mod.fits(self, b[0]) for b in batches]
         for n, (batch, _, _) in enumerate(batches):
+            if n < done:
+                continue
+            if mine[n]:
+                end = next((q for q in range(n, len(batches)) if not mine[q]), len(batches))
+                try:
+                    did, found = rounds_mod.run(self, pc, batches[n:end], pres, n > 0,
+                                                lambda: until is None or not (time.monotonic() > until or stop.requested()))
+                    out, done = out + found, n + did
+                    if did:
+                        if done < end:  # (it stopped: the check below marks the rest)
+                            mine[done:] = [False] * (len(batches) - done)
+                        continue
+                except torch.OutOfMemoryError:  # (all is as before the call: one by one needs less)
+                    free_gpu_cache()
+                    mine = [False] * len(batches)
             if until is not None and n and (time.monotonic() > until or stop.requested()):
                 for j in (j for bt in batches[n:] for j in bt[0]):
                     j["cut"] = True
@@ -1421,7 +1445,7 @@ class Router:
                 j["tries"] = j.get("tries", 0) + 1
             if self.oom:  # (the memory ran out: these connections keep what they have)
                 continue
-            corridor = len(batch) == 1 and CORRIDOR and (batch[0]["win"][1] - batch[0]["win"][0]) * (batch[0]["win"][3] - batch[0]["win"][2]) > CORRIDOR_CELLS
+            corridor = self._long(batch)
             if live and corridor:
                 j = batch[0]  # a board-sized window: coarse route first, then fine pieces along it (see _corridor)
                 t0 = time.monotonic()
@@ -1438,6 +1462,12 @@ class Router:
             if self.on_batch:
                 self.on_batch(len(batch))
         return out
+
+    @staticmethod
+    def _long(batch) -> bool:
+        """One connection with a board-sized window: _corridor."""
+        i0, i1, j0, j1 = batch[0]["win"]
+        return len(batch) == 1 and CORRIDOR and (i1 - i0) * (j1 - j0) > CORRIDOR_CELLS
 
     def _search_live(self, live, batch, pres, hard, couple, settle) -> int:
         """The costs and the search of one batch of connections. Returns how many found a path."""
