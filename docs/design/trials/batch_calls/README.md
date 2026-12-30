@@ -201,3 +201,29 @@ Status: **added** (2026-12-30). The negotiation does 1.7 to 1.9 times as many ro
 
 The rule, written before the last four orders, was: the total is not higher, and no board fails the limits of [the protocol](../../BENCHMARK_PROTOCOL.md). **It passes.** The gain of 10 % in open connections is near the noise of such a comparison, so only the speed is sure.
 Routing errors: 17.8 to 18.2 on average for the four boards together. `ottercast-audio-v2` had one error (`starved_thermal`) in one of five runs, and none before.
+
+## The steps after the negotiation
+
+Status: **added** (2026-12-30). These steps take 5 to 37 % less time, with the same answers.
+
+After the negotiation, the router routes the connections that are still in conflict again, one by one (legalisation). Then it makes the tracks straight, wider and tidy. We planned to move the loops of these steps to the core. A [measurement](late.py) showed that most of the time was in a few functions, so we changed only those:
+
+- **Which connections are in the way** (`touching` in `lib.rs`): one call of the core, only for connections whose copper is near. It is 6 to 8 times faster.
+- **The clearances of other nets in a window** (`others_window`): one call, and not about ten small steps. It is 6 to 8 times faster.
+- **Straight tracks** (`_pull`): the router first looks if there are bends to remove, and it copies its map from the card in one byte for each cell, not eight.
+
+**The answers.** The [check](same_late.py) does each call of a real run in both ways: about 11 700 calls on three boards, and none differs. To run it, put the old `route.py` beside the new one as `route_old.py`.
+
+**The speed**, all steps after the negotiation, with a limit of 120 s, one laptop card (8 GB), one run each:
+
+| Board | Before | Now | Less time |
+|---|---|---|---|
+| `ottercast-audio-v2` | 15.7 s | 10.4 s | 34 % |
+| `pocketmage-v36-keyboard` | 8.2 s | 5.2 s | 37 % |
+| `zynq-som-pinguz` | 28.8 s | 21.6 s | 25 % |
+| `cm4-baseboard` | 38.6 s | 36.7 s | 5 % |
+
+The two runs of a board do not start these steps from the same routes, because the negotiation ends by time. So the numbers are only approximate.
+The rule was: the same answers, and at least 10 % less time on three of four boards. **It passes.**
+
+On `cm4-baseboard`, most of this time goes to differential pairs. It is spread over many small functions, so there is no single part to move.

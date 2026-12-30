@@ -372,7 +372,6 @@ class Router:
         self._pair_layer: int | None = None  # (the followed net's main layer, during _follow)
         self._side = None  # (connection id, (h, w) mask: the band side it may use, during _follow with side)
         self._nv: dict = {}  # net -> (its paths, its vias, owner index): _net_vias
-        self._too_near: dict = {}  # net -> (its vias, the limit, those too near to a via of another connection): all_conflicts
         # only nets wider than plain ones shape the search; the user's plain width is applied afterwards, where it fits
         self.seek = [e if r.net_width.get(n) or m or _power(n) else 0 for e, n, m in zip(self.extra, b.nets, self.must)]
         # a wide track's footprint reaches (w - track) farther than a normal one's
@@ -891,7 +890,7 @@ class Router:
                 if m := self.must[k]:  # a required width is written outside the zone: only where it fits, as in _costs
                     fits = self._wide_ok(mine(g.owner_t), m) & (_box_max(others, m) <= 0)
                     lv = torch.where(self._escape(k)[i0:i1, j0:j1], lv, torch.where(fits, 2, -1))
-                lv = torch.where(others > 0, -1, lv).cpu().numpy()
+                lv = torch.where(others > 0, -1, lv).to(torch.int8).cpu().numpy()  # (a small type: the copy took most of the time)
                 out, a = [P[:1]], 0
                 while a < len(turn) - 1:
                     b, new = a + 1, None
@@ -1870,17 +1869,14 @@ class Router:
             out[id(j)] = np.concatenate([j["path"][on], v[von]])
             a, b = a + n, b + len(v)
         for k, jobs in self.by_net.items():  # same-net vias of different connections too close (not the same cell)
-            vias, own = self._net_vias(k)
-            if len(vias) < 2:
+            vv = [(j, c) for j in jobs if j["path"] is not None for c in self._vias(j)]
+            if len(vv) < 2:
                 continue
-            was, lim = self._too_near.get(k), self._holes(k)[1]
-            if was is None or was[0] is not vias or was[1] != lim:  # (only for a net with another path)
-                d2 = ((vias[:, None, 1:].astype(float) - vias[None, :, 1:]) ** 2).sum(-1)
-                x, _ = np.nonzero((d2 > 0) & (d2 < lim) & (own[:, None] != own))
-                was = self._too_near[k] = vias, lim, x
-            for x in was[2]:
-                j = jobs[own[x]]
-                out[id(j)] = np.concatenate([out[id(j)], vias[x][None]])
+            P = np.array([c[1:] for _, c in vv], float)
+            d2 = ((P[:, None] - P[None]) ** 2).sum(-1)
+            for x, y in zip(*np.nonzero((d2 > 0) & (d2 < self._holes(k)[1]))):
+                if vv[x][0] is not vv[y][0]:
+                    out[id(vv[x][0])] = np.concatenate([out[id(vv[x][0])], vv[x][1][None]])
         return [out[id(j)] for j in self.jobs]
 
     def run(self, iters: int = 2000, budget_s: float = 600.0, log=print, progress=None) -> dict:

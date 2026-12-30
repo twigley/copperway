@@ -209,6 +209,34 @@ def test_a_round_in_the_core_gives_the_same_board(monkeypatch, tmp_path, kind):
     assert torch.equal(counts[0], new.occ_t) and torch.equal(counts[1], new.occ_v)
 
 
+@pytest.mark.skipif(not hasattr(pc, "touching"), reason="needs a pcbroute_core with touching")
+@pytest.mark.parametrize("larger", [0, 2])
+def test_core_finds_what_a_connection_touches(monkeypatch, larger):
+    """`_touching` and `_others` of the core and of torch: the same connections and counts, in a board with conflicts."""
+    from pathlib import Path
+
+    from copperway.router import board as bmod
+    from copperway.router import route
+    r = route.Router(bmod.load(Path(__file__).parent / "fixtures" / "pic_programmer" / "pic_programmer.kicad_pcb"), 0.1, "cuda")
+    r.route_batch(r.jobs, 0.5)  # (each one alone: many run into each other)
+    r._refresh({j["net"] for j in r.jobs})
+    if larger:
+        monkeypatch.setattr(route.Router, "_via_cells", lambda self, j: larger)
+    jobs = [j for j in r.jobs if j["path"] is not None]
+
+    def both():
+        return [r._touching(j) for j in jobs], [r._others(j["net"], j["win"]) for j in jobs]
+    core_hits, core_counts = both()
+    monkeypatch.setattr(route, "FOOT_CORE", False)
+    hits, counts = both()
+    assert sum(map(len, hits)) > 10
+    for a, b in zip(core_hits, hits, strict=True):
+        assert [id(x) for x in a] == [id(x) for x in b]
+    for a, b in zip(core_counts, counts, strict=True):
+        assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+    assert int(r._bits.abs().max()) == 0
+
+
 @pytest.mark.skipif(not hasattr(pc, "relax_tiles"), reason="needs a pcbroute_core with relax_tiles")
 @pytest.mark.parametrize("shape", [(1, 1, 7, 5), (3, 2, 40, 63), (2, 4, 130, 257), (1, 8, 300, 129), (5, 6, 64, 96)])
 @pytest.mark.parametrize("seed", range(4))
