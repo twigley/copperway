@@ -1,0 +1,74 @@
+diff --git a/copperway/router/route.py b/copperway/router/route.py
+index ff9f3a7..f6a0dcb 100644
+--- a/copperway/router/route.py
++++ b/copperway/router/route.py
+@@ -145,6 +145,8 @@ SPARE_LEARN = 0.4  # what a path that rips others adds to the cost of its cells,
+ SPARE_TIDY = 1.5  # it leaves this many times as long as the clean-up passes took, for the same passes on its result
+ PATIENCE = 100  # negotiation rounds without a new best before it stops (at least; see run)
+ BATCH_CORE = os.environ.get("COPPERWAY_BATCH", "1") != "0"  # the costs and the footprints of a batch in one call of the compiled core (0: as before)
++AREA = int(os.environ.get("COPPERWAY_AREA", "0"))  # cells around the path of now that a negotiation round searches (0: the whole window; #81)
++AREA_WHOLE = 4  # every this many rounds the whole window, so that a detour outside the area is found
+ STANDSTILL = 300  # the longest such wait with more than NUDGE_MAX conflicts left: a new negotiation does better (#84)
+ KICAD_S = 120.0  # all calls of KiCad's DRC share as long as the budget, at least this many seconds (`needed`: a check may get more)
+ REPAIR_S = 60.0  # seconds after which no new repair of what KiCad's DRC finds starts, once each kind had a turn
+@@ -503,6 +505,24 @@ class Router:
+         j["win"], j["grown"] = (max(0, i0 - m), min(g.H, i1 + m), max(0, j0 - m), min(g.W, j1 + m)), j.get("grown", 0) + 1
+         return True
+ 
++    @contextlib.contextmanager
++    def _near_paths(self, jobs, it: int):
++        """In negotiation round `it`: each connection that has a path searches only the area of that path and its ends, plus AREA cells. More
++        connections then fit in a batch. After the round each one has its own window again."""
++        keep = []
++        try:
++            for j in jobs if AREA and it % AREA_WHOLE else ():
++                if (P := gridmod._old_path(j)) is None:
++                    continue
++                c, (i0, i1, j0, j1) = np.concatenate([P, j["src"], j["dst"]])[:, 1:], j["win"]
++                (a0, a1), (z0, z1) = (c.min(0) - AREA).tolist(), (c.max(0) + AREA + 1).tolist()
++                keep.append((j, j["win"]))
++                j["win"] = max(i0, a0), min(i1, z0), max(j0, a1), min(j1, z1)
++            yield
++        finally:
++            for j, win in keep:
++                j["win"] = win
++
+     def _fanout(self, k: int, q: int, reach_mm: float = 2.5, area=None, level: int = 0) -> dict:
+         """Pad q of plane net k -> a via inside the plane (or inside `area`, (H, W) bool) within reach_mm."""
+         g = self.g
+@@ -2037,7 +2057,8 @@ class Router:
+             for it in range(iters):
+                 # round 0: nothing to negotiate yet, all together. A round that runs far past its time stops between two
+                 # batches: the connections left keep their paths, and legalisation has some time
+-                n_ok = self.route_batch(todo, pres, apart=it > 0, until=t0 + budget_s * ROUND_CUT)
++                with self._near_paths(todo, it):
++                    n_ok = self.route_batch(todo, pres, apart=it > 0, until=t0 + budget_s * ROUND_CUT)
+                 cut = sum(j.pop("cut", False) for j in todo)
+                 self.on_batch = None  # later passes count settled connections
+                 if it == 0:  # (later rounds: route_batch refreshed after each batch)
+diff --git a/tests/test_router.py b/tests/test_router.py
+index ea1da0d..be9c957 100644
+--- a/tests/test_router.py
++++ b/tests/test_router.py
+@@ -1726,3 +1726,21 @@ def test_a_stage_that_only_reads_boards_reads_each_file_once(tmp_path):
+         one.write_text(one.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+         assert bmod.load(one) is not b  # (the file changed)
+     assert sexpr.shared() is None and bmod.load(one) is not bmod.load(one)
++
++
++def test_near_paths_searches_less_and_puts_the_windows_back(monkeypatch):
++    """A negotiation round searches around the path of now; every fourth round, and without a path, the whole window (#81)."""
++    from copperway.router import route
++    monkeypatch.setattr(route, "AREA", 5)
++    r = Router.__new__(Router)  # only the windows: no board needed
++    path = np.array([[0, 40, c] for c in range(30, 51)])
++    j = {"path": path, "src": path[:1], "dst": path[-1:], "win": (0, 100, 28, 100)}
++    lost = {**j, "path": None}
++    with r._near_paths([j, lost], 1):
++        assert j["win"] == (35, 46, 28, 56) and lost["win"] == (0, 100, 28, 100)
++    assert j["win"] == (0, 100, 28, 100)
++    with r._near_paths([j], route.AREA_WHOLE):
++        assert j["win"] == (0, 100, 28, 100)
++    with pytest.raises(ValueError), r._near_paths([j], 1):
++        raise ValueError
++    assert j["win"] == (0, 100, 28, 100)
