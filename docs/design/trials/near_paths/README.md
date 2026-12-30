@@ -40,5 +40,5 @@ On `pocketmage-v36-keyboard` the negotiation ends early and starts again several
 
 ## What we learn
 
-On the three dense boards, more rounds gave 6 to 8 % fewer conflicts in the best round. That gain did not reach the end result: the steps after the negotiation may lose it, but we did not measure this ([issue 91](https://github.com/twigley/copperway/issues/91)).
+On the three dense boards, more rounds gave 6 to 8 % fewer conflicts in the best round. That gain did not reach the end result: fewer conflicts do not reliably give fewer open connections ([the test of the best round](../best_round/README.md)).
 So a faster negotiation alone may not help these boards at this time limit. We did not test why `zynq-som-pinguz` gets worse.
