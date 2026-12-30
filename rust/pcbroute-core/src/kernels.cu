@@ -591,7 +591,8 @@ extern "C" __global__ void tile_via(float *D, const float *CV, const float *box,
 }
 
 // The best target distance of each job, with the cost of the via at its end where it needs one. T targets for each job.
-extern "C" __global__ void tile_best(const float *D, const float *CV, const float *box, const long long *tgt, float *best, const int *state,
+// The first thread also ends the pass. A pass that changed nothing ends the search: no tile is active then, and no target is nearer.
+extern "C" __global__ void tile_best(const float *D, const float *CV, const float *box, const long long *tgt, float *best, int *state,
                                      long long n, long long T, long long cells, long long HW) {
     const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (state[3] || i >= n) return;
@@ -599,11 +600,7 @@ extern "C" __global__ void tile_best(const float *D, const float *CV, const floa
     float v = D[b * cells + tgt[i]];
     if (box[6 * b + 5] > 0.0f) v = __fadd_rn(v, CV[b * HW + tgt[i] % HW]);
     if (v < best[b]) atomicMin((int *)best + b, __float_as_int(v));  // (floats from 0 up have the order of their bits)
-}
-
-// A pass that changed nothing ends the search: no tile is active then.
-extern "C" __global__ void tile_end(int *state) {
-    if (state[3]) return;
+    if (i) return;
     state[4] += 1;
     if (!state[0]) state[3] = 1;
     state[0] = 0;
@@ -661,6 +658,22 @@ extern "C" __global__ void lists_clear(const long long *lists, int n, unsigned *
     const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     int job;
     if (e < lists[3 * n - 2]) bits[listed(lists, n, e, &job) >> 5] = 0;
+}
+
+// All lists one after the other, in one place.
+extern "C" __global__ void lists_copy(const long long *lists, int n, long long *out) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    int job;
+    if (e < lists[3 * n - 2]) out[e] = listed(lists, n, e, &job);
+}
+
+// lists_count for one list whose length only the card knows.
+extern "C" __global__ void list_count(const long long *idx, const int *n, long long cap, float *occ, unsigned *bits, float by) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= cap || e >= *n) return;
+    const long long c = idx[e];
+    const unsigned bit = 1u << (c & 31);
+    if (!(atomicOr(bits + (c >> 5), bit) & bit)) occ[c] = __fadd_rn(occ[c], by);
 }
 
 // own_out for all jobs of a batch.
@@ -724,6 +737,100 @@ extern "C" __global__ void near_via(const int *jobs, const int *at, const int *o
     const int *a = at + 3 * (e / m), *o = off + 2 * (e % m), *jb = jobs + 10 * a[0];
     const int i = a[1] + o[0], j = a[2] + o[1];
     if (i >= 0 && i < jb[2] && j >= 0 && j < jb[3]) CV[((long long)a[0] * Hb + i) * Wb + j] = INF;
+}
+
+// `trace` with one block for each job: it copies the cells around the walk to shared memory (fast) and walks there until it leaves them or
+// changes its layer. The same sums in the same order, so the same walk.
+#define NEAR 32
+extern "C" __global__ void tile_walk(const float *D, const float *C, const float *CV, const long long *start, long long *out, long long *n_out,
+                                     long long Hb, long long Wb, long long MAXLEN, float TIE, int L) {
+    __shared__ float S[(NEAR + 2) * (NEAR + 2)], Cs[(NEAR + 2) * (NEAR + 2)], V[NEAR * NEAR];  // V: the best way in through a via
+    __shared__ int Vl[NEAR * NEAR];
+    __shared__ long long at;  // the cell of now, -1 at the end
+    const long long b = blockIdx.x, HW = Hb * Wb;
+    const float *Db = D + b * L * HW, *Cb = C + b * L * HW, *CVb = CV + b * HW;
+    const int me = threadIdx.x;
+    long long n = 1, pdy = 0, pdx = 0;
+    if (me == 0) {
+        const float here = Db[start[b]];
+        out[b * MAXLEN] = start[b];
+        at = here > 0 && here < INF && MAXLEN > 1 ? start[b] : -1;
+    }
+    __syncthreads();
+    while (at >= 0) {
+        const long long l = at / HW, y0 = at % HW / Wb - NEAR / 2, x0 = at % HW % Wb - NEAR / 2;
+        __syncthreads();  // (every thread has read `at`)
+        for (int k = me; k < (NEAR + 2) * (NEAR + 2); k += blockDim.x) {
+            const long long y = y0 + k / (NEAR + 2) - 1, x = x0 + k % (NEAR + 2) - 1;
+            const bool ok = y >= 0 && y < Hb && x >= 0 && x < Wb;
+            S[k] = ok ? Db[l * HW + y * Wb + x] : INF;
+            Cs[k] = ok ? Cb[l * HW + y * Wb + x] : INF;
+        }
+        for (int k = me; k < NEAR * NEAR; k += blockDim.x) {
+            const long long y = y0 + k / NEAR, x = x0 + k % NEAR;
+            float v = INF;
+            int vl = -1;
+            if (y >= 0 && y < Hb && x >= 0 && x < Wb) {
+                const float cv = CVb[y * Wb + x];
+                for (int ol = 0; ol < L; ++ol) {
+                    const float val = __fadd_rn(Db[ol * HW + y * Wb + x], cv);
+                    if (ol != l && val < v) {
+                        v = val;
+                        vl = ol;
+                    }
+                }
+            }
+            V[k] = v;
+            Vl[k] = vl;
+        }
+        __syncthreads();
+        if (me == 0) {
+            int i = NEAR / 2, j = NEAR / 2;
+            float here = S[(i + 1) * (NEAR + 2) + j + 1];
+            while (true) {
+                const float *s = S + (i + 1) * (NEAR + 2) + j + 1, *c = Cs + (i + 1) * (NEAR + 2) + j + 1;
+                const float tie = __fmul_rn(TIE, __fadd_rn(here, 1.0f));
+                float best = INF;
+                int dy = 0, dx = 0;
+                auto look = [&](int y, int x, float ln) {  // (a cell beyond the window: infinite)
+                    if (y && x && !(c[-y * (NEAR + 2)] < INF && c[-x] < INF)) return;
+                    float val = __fadd_rn(s[-y * (NEAR + 2) - x], __fmul_rn(ln, *c));
+                    if (pdy == y && pdx == x) val = __fsub_rn(val, tie);
+                    if (val < best) {
+                        best = val;
+                        dy = y;
+                        dx = x;
+                    }
+                };
+                look(0, 1, 1.0f);
+                look(0, -1, 1.0f);
+                look(1, 0, 1.0f);
+                look(-1, 0, 1.0f);
+                look(1, 1, SQRT2);
+                look(1, -1, SQRT2);
+                look(-1, 1, SQRT2);
+                look(-1, -1, SQRT2);
+                const int k = i * NEAR + j;
+                const bool via = V[k] < best;
+                const long long nxt = (via ? Vl[k] : l) * HW + (y0 + i - (via ? 0 : dy)) * Wb + x0 + j - (via ? 0 : dx);
+                const float now = via ? Db[nxt] : s[-dy * (NEAR + 2) - dx];
+                pdy = via ? 0 : dy;
+                pdx = via ? 0 : dx;
+                out[b * MAXLEN + n] = nxt;
+                n += 1;
+                const bool go = now > 0 && now < here && n < MAXLEN;
+                here = now;
+                i -= (int)pdy;
+                j -= (int)pdx;
+                if (!go || via || i < 0 || i >= NEAR || j < 0 || j >= NEAR) {
+                    at = go ? nxt : -1;
+                    break;
+                }
+            }
+        }
+        __syncthreads();
+    }
+    if (me == 0) n_out[b] = n;
 }
 
 // Before the passes: every distance is infinite, and box[4] of each job is its least cost of a step. Grid: (ceil(cells / 65536), jobs), 256 threads.

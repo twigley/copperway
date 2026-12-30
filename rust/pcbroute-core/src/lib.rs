@@ -77,7 +77,7 @@ struct Core {
     others: Function,
     costs: [Function; 2], // owner maps int16, int32
     foot: Option<[Function; 4]>, // foot_mark (owner maps int16, int32), foot_count, foot_clear: Nvidia only
-    tiles: Option<[Function; 4]>, // tile_relax, tile_via, tile_best, tile_end: Nvidia only
+    tiles: Option<[Function; 3]>, // tile_relax, tile_via, tile_best: Nvidia only
     batch: Option<Batch>, // Nvidia only
     arch: String,
 }
@@ -103,6 +103,9 @@ struct Batch {
     lists_clear: Function,
     lists_out: Function,
     zone_out: Function,
+    lists_copy: Function,
+    list_count: Function,
+    walk: Function,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
 unsafe impl Send for Core {}
@@ -110,6 +113,9 @@ unsafe impl Sync for Core {}
 
 static CORE: OnceLock<Result<Core, String>> = OnceLock::new();
 static MAIL: OnceLock<Result<Mutex<cuda::Mail>, String>> = OnceLock::new();
+
+/// What the host does while the card searches.
+type Meanwhile<'a> = &'a mut dyn FnMut() -> PyResult<()>;
 
 fn build(driver: Driver, arch: String) -> Result<Core, String> {
     let func = |name: &str| driver.function(name);
@@ -119,7 +125,7 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
         Driver::Hip(_) => None,
     };
     let tiles = match &driver {
-        Driver::Cuda(_) => Some([func("tile_relax")?, func("tile_via")?, func("tile_best")?, func("tile_end")?]),
+        Driver::Cuda(_) => Some([func("tile_relax")?, func("tile_via")?, func("tile_best")?]),
         Driver::Hip(_) => None,
     };
     let batch = match &driver {
@@ -128,7 +134,8 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
                                         source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")?, wipe: func("foot_wipe")?,
                                         bound: func("tile_bound")?, slack: func("tile_slack")?, pack: func("tile_pack")?,
                                         lists_count: func("lists_count")?, lists_clear: func("lists_clear")?, lists_out: func("lists_out")?,
-                                        zone_out: func("zone_out")? }),
+                                        zone_out: func("zone_out")?, lists_copy: func("lists_copy")?, list_count: func("list_count")?,
+                                        walk: func("tile_walk")? }),
         Driver::Hip(_) => None,
     };
     Ok(Core { foot, tiles, batch, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
@@ -332,18 +339,28 @@ fn relax(d: u64, c_: u64, ct: u64, dt: u64, cv: u64, tgt: u64, prev: u64, state:
 #[allow(clippy::too_many_arguments)]
 fn relax_tiles(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64, tgt: u64, state: u64, b: i64, l: i64,
                h: i64, w: i64, t: i64, most: i32, first: i64, more: i64, max_iter: i64, stream: u64) -> PyResult<i64> {
+    relax_words(d, c_, cv, bx, best, act, col, tgt, state, b, l, h, w, t, most, first, more, max_iter, stream, &mut || Ok(()))
+}
+
+/// relax_tiles; meanwhile: called once, when the first passes are in the queue.
+#[allow(clippy::too_many_arguments)]
+fn relax_words(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64, tgt: u64, state: u64, b: i64, l: i64, h: i64, w: i64, t: i64,
+               most: i32, first: i64, more: i64, max_iter: i64, stream: u64, meanwhile: Meanwhile<'_>) -> PyResult<i64> {
     let c = core()?;
     let f = c.tiles.ok_or_else(|| PyRuntimeError::new_err("no tiles on this card"))?;
     let columns = b * ((h + 31) / 32) * ((w + 31) / 32);
     let (tiles, n) = (columns * l, b * t);
     let Driver::Cuda(driver) = &c.driver else { return Err(PyRuntimeError::new_err("no tiles on this card")) };
-    let mail = MAIL.get_or_init(|| driver.mail().map(Mutex::new)).as_ref().map_err(|e| PyRuntimeError::new_err(e.clone()))?;
+    let mail = MAIL.get_or_init(|| driver.mail(16).map(Mutex::new)).as_ref().map_err(|e| PyRuntimeError::new_err(e.clone()))?;
     let mail = mail.lock().unwrap_or_else(|e| e.into_inner());
     let mut host = vec![0i32; 5];
     let (mut it, mut chunk) = (0i64, first);
     let (mut sent, mut seen) = (0usize, 0usize);
     while it < max_iter || seen < sent {
         if it >= max_iter || sent - seen == 2 {
+            if seen == 0 {
+                meanwhile()?;
+            }
             host = mail.wait(seen % 2, 5).map_err(PyRuntimeError::new_err)?;
             seen += 1;
             if host[3] != 0 {
@@ -360,7 +377,6 @@ fn relax_tiles(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64,
             }
             let (mut tg, mut n_, mut t_, mut cells, mut hw) = (tgt, n, t, l * h * w, h * w);
             launch(c, f[2], (((n + 255) / 256) as u32, 1), 256, stream, args!(d_, cvv, bx_, tg, be, st, n_, t_, cells, hw))?;
-            launch(c, f[3], (1, 1), 1, stream, args!(st))?;
             it += 1;
         }
         mail.post(sent % 2, state, 5, stream).map_err(PyRuntimeError::new_err)?;
@@ -489,7 +505,7 @@ fn near_vias(dev: u64, b: i64, lists: Vec<(i64, i64, i64, i64)>, hb: i32, wb: i3
 fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64, cv: u64, flags: u64, out: u64, b: i64, l: i64, h: i64, w: i64,
                 t: i64, n_src: i64, n_old: i64, most: i32, first: i64, more: i64, max_iter: i64, maxlen: i64, tie: f32, stream: u64)
                 -> PyResult<(i64, Py<PyBytes>, Py<PyBytes>)> {
-    let (passes, words) = search_words(host, words, dev, d, c_, cv, flags, out, b, l, h, w, t, n_src, n_old, most, first, more, max_iter, maxlen, tie, stream)?;
+    let (passes, words) = search_words(host, words, dev, d, c_, cv, flags, out, b, l, h, w, t, n_src, n_old, most, first, more, max_iter, maxlen, tie, stream, &mut || Ok(()))?;
     let raw: Vec<u8> = words.iter().flat_map(|x| x.to_le_bytes()).collect();
     let (raw, paths) = raw.split_at(32 * b as usize);
     Ok((passes, PyBytes::new(py, raw).unbind(), PyBytes::new(py, paths).unbind()))
@@ -498,7 +514,8 @@ fn search_tiles(py: Python<'_>, host: u64, words: i64, dev: u64, d: u64, c_: u64
 /// search_tiles: the passes, then the head and the cells of the paths in one list.
 #[allow(clippy::too_many_arguments)]
 fn search_words(host: u64, words: i64, dev: u64, d: u64, c_: u64, cv: u64, flags: u64, out: u64, b: i64, l: i64, h: i64, w: i64, t: i64, n_src: i64,
-                n_old: i64, most: i32, first: i64, more: i64, max_iter: i64, maxlen: i64, tie: f32, stream: u64) -> PyResult<(i64, Vec<i64>)> {
+                n_old: i64, most: i32, first: i64, more: i64, max_iter: i64, maxlen: i64, tie: f32, stream: u64, meanwhile: Meanwhile<'_>)
+                -> PyResult<(i64, Vec<i64>)> {
     let c = core()?;
     let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
     let columns = b * ((h + 31) / 32) * ((w + 31) / 32);
@@ -521,12 +538,13 @@ fn search_words(host: u64, words: i64, dev: u64, d: u64, c_: u64, cv: u64, flags
         foot_launch(c, f.bound, n_old, stream, args!(a, no, cc, cvv, bx_, be, cl, hw, w_))?;
         foot_launch(c, f.slack, b, stream, args!(be, bb))?;
     }
-    let passes = relax_tiles(d, c_, cv, bx, best, flags, flags + (2 * l * columns) as u64, dev, state, b, l, h, w, t, most, first, more,
-                             max_iter, stream)?;
+    let passes = relax_words(d, c_, cv, bx, best, flags, flags + (2 * l * columns) as u64, dev, state, b, l, h, w, t, most, first, more,
+                             max_iter, stream, meanwhile)?;
     foot_launch(c, f.pick, n, stream, args!(d_, cvv, bx_, tg, hd, n_, t_, cl, hw))?;
     let mut last = 0i32;
     foot_launch(c, f.ends, b, stream, args!(d_, o_, hd, bb, cl, ml, last))?;
-    trace(d, c_, cv, head + 8 * b as u64, out, head + 16 * b as u64, b, h, w, maxlen, tie, l as i32, stream)?;
+    let (mut from, mut count, mut hh, mut ww, mut ti, mut l_) = (head + 8 * b as u64, head + 16 * b as u64, h, w, tie, l as i32);
+    launch(c, f.walk, (b as u32, 1), 128, stream, args!(d_, cc, cvv, from, o_, count, hh, ww, ml, ti, l_))?;
     last = 1;
     foot_launch(c, f.ends, b, stream, args!(d_, o_, hd, bb, cl, ml, last))?;
     // one wait for the head and the paths, in the room of d, which nobody needs any more. Long paths take a second one

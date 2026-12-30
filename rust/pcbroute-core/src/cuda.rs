@@ -103,45 +103,45 @@ impl Cuda {
     }
 }
 
-/// Small copies to the host that do not hold up the work: `post` queues one, `wait` waits for that one only. Two places, used in turn.
+/// Small copies to the host that do not hold up the work: `post` queues one, `wait` waits for that one only. Two places, used in turn, of `size` int32 each.
 pub struct Mail {
     ctx: cu::CUcontext,
-    room: *mut i32, // page-locked, 2 x MAIL int32
+    room: *mut i32, // page-locked
+    pub size: usize,
     events: [cu::CUevent; 2],
 }
-pub const MAIL: usize = 16;
 unsafe impl Send for Mail {}
 
 impl Cuda {
-    pub fn mail(&self) -> Result<Mail, String> {
+    pub fn mail(&self, size: usize) -> Result<Mail, String> {
         unsafe {
             ok(cu::cuCtxSetCurrent(self.ctx), "cuCtxSetCurrent")?;
             let mut room: *mut c_void = null_mut();
-            ok(cu::cuMemHostAlloc(&mut room, 8 * MAIL, 0), "cuMemHostAlloc")?; // (kept until the process ends)
+            ok(cu::cuMemHostAlloc(&mut room, 8 * size, 0), "cuMemHostAlloc")?; // (kept until the process ends)
             let mut events: [cu::CUevent; 2] = [null_mut(); 2];
             for e in &mut events {
                 ok(cu::cuEventCreate(e, 0), "cuEventCreate")?;
             }
-            Ok(Mail { ctx: self.ctx, room: room as *mut i32, events })
+            Ok(Mail { ctx: self.ctx, room: room as *mut i32, size, events })
         }
     }
 }
 
 impl Mail {
     pub fn post(&self, k: usize, src: u64, n: usize, stream: u64) -> Result<(), String> {
-        assert!(k < 2 && n <= MAIL);
+        assert!(k < 2 && n <= self.size);
         unsafe {
             ok(cu::cuCtxSetCurrent(self.ctx), "cuCtxSetCurrent")?;
-            ok(cu::cuMemcpyDtoHAsync_v2(self.room.add(k * MAIL) as *mut c_void, src, 4 * n, stream as cu::CUstream), "copy")?;
+            ok(cu::cuMemcpyDtoHAsync_v2(self.room.add(k * self.size) as *mut c_void, src, 4 * n, stream as cu::CUstream), "copy")?;
             ok(cu::cuEventRecord(self.events[k], stream as cu::CUstream), "cuEventRecord")
         }
     }
 
     pub fn wait(&self, k: usize, n: usize) -> Result<Vec<i32>, String> {
-        assert!(k < 2 && n <= MAIL);
+        assert!(k < 2 && n <= self.size);
         unsafe {
             ok(cu::cuEventSynchronize(self.events[k]), "cuEventSynchronize")?;
-            Ok((0..n).map(|i| self.room.add(k * MAIL + i).read_volatile()).collect())
+            Ok((0..n).map(|i| self.room.add(k * self.size + i).read_volatile()).collect())
         }
     }
 }
