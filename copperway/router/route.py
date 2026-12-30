@@ -397,9 +397,9 @@ class Router:
         self.occ_t = torch.zeros((L * H * W,), device=dev)
         self.occ_v = torch.zeros((H * W,), device=dev)
         self.occ_up = (torch.zeros_like(self.occ_t), torch.zeros_like(self.occ_v)) if any(self.low) and not all(self.low) else None
-        self.foot: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        self.foot: dict[int, tuple[torch.Tensor, torch.Tensor]] = rounds_mod.Feet()
         self._bits, self._heads = None, {}  # (_foot_core, _head)
-        self._tht32 = None  # tht_np as int32 (rounds.py)
+        self._tht32, self._rounds = None, 0  # tht_np as int32, calls of rounds.run (rounds.py)
         self.apart = Apart(self) if r.apart else None
         self.prof = {"costs_s": 0.0, "search_s": 0.0, "foot_s": 0.0, "blocked_skips": 0}
         # guides (router/guides.py): nets routed first, nets held once routed, and where a net's tracks and vias

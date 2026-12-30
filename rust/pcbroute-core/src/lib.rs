@@ -434,7 +434,7 @@ fn costs_batch(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
 }
 
 /// costs_batch; lists: the footprints as tables for lists_out (kernels.cu) in the words, for tracks and for vias: (word, how many lists, cells);
-/// zones: the word where the addresses of the zones start (kernels.cu zone_out), which then fills z; 0: z is there already.
+/// host 0: the words are on the card already. zones: the word where the addresses of the zones start (kernels.cu zone_out), which then fills z; 0: z is there already.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn costs_words(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32, u64, i64, u64, i64)>, lists: [(i64, i32, i64); 2], zones: i64,
                pairs: Vec<(i32, i32, i64, i64, i64, i64, u64)>, p: u64, occ_t: u64, occ_v: u64, o: u64, ov: u64,
@@ -442,7 +442,9 @@ fn costs_words(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
                w: i32, hb: i32, wb: i32, pres: f32, via_cost: f32, hard: bool, i16: bool, stream: u64) -> PyResult<()> {
     let c = core()?;
     let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
-    c.driver.write(dev, host, 4 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
+    if host != 0 {
+        c.driver.write(dev, host, 4 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
+    }
     let cells = ((hb as i64 * wb as i64 + 255) / 256) as u32;
     let (mut ot, mut ovv, mut jb, mut o_, mut ov_) = (occ_t, occ_v, dev + 8 * b as u64, o, ov);
     let (mut l_, mut h_, mut w_, mut hb_, mut wb_) = (l, h, w, hb, wb);
@@ -526,7 +528,9 @@ fn search_words(host: u64, words: i64, dev: u64, d: u64, c_: u64, cv: u64, flags
     let state = old + 8 * n_old as u64;
     let best = state + 20;
     let bx = best + 4 * b as u64;
-    c.driver.write(dev, host, 8 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
+    if host != 0 { // (0: the words are there already)
+        c.driver.write(dev, host, 8 * words as usize, stream).map_err(PyRuntimeError::new_err)?;
+    }
     c.driver.zero(flags, (columns * (2 * l + 1)) as usize, stream).map_err(PyRuntimeError::new_err)?;
     let (mut d_, mut cc, mut cvv, mut bx_, mut tg, mut hd, mut o_) = (d, c_, cv, bx, dev, head, out);
     let (mut n_, mut t_, mut cl, mut hw, mut bb, mut ml) = (n, t, cells, h * w, b, maxlen);

@@ -234,17 +234,20 @@ def test_tiles_find_the_lowest_cost(shape, seed, monkeypatch):
             c += CV[b, r[1], r[2]].item() if q[0] != r[0] else C[b, r[0], r[1], r[2]].item() * (2 ** 0.5 if q[1] != r[1] and q[2] != r[2] else 1)
         return c + (CV[b, p[-1][1], p[-1][2]].item() if jobs[b]["via_end"] else 0.0)
 
-    found = {}
+    found, walks = {}, {}
     for tiles in (False, True, "one call"):
         monkeypatch.setattr(gridmod, "TILES", bool(tiles))
         monkeypatch.setattr(gridmod, "BATCH", tiles == "one call")
         js = [dict(j) for j in jobs]
         paths = gridmod.search(fake, js, C.clone(), CV.clone(), settle=True)
+        walks[tiles] = paths
         found[tiles] = [(cost(b, p), j["unreachable"]) for b, (p, j) in enumerate(zip(paths, js))]
     for how in (True, "one call"):
         for (a, ua), (b, ub) in zip(found[False], found[how]):
             assert (a is None) == (b is None) and ua == ub, how
             assert a is None or b == pytest.approx(a, rel=1e-4), how
+    for p, q in zip(walks[True], walks["one call"]):  # (tile_walk goes the way of trace)
+        assert p is None or [tuple(x) for x in p] == [tuple(x) for x in q]
 
 
 @pytest.mark.skipif(not hasattr(pc, "search_tiles"), reason="needs a pcbroute_core with search_tiles")

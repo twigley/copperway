@@ -14,7 +14,33 @@ from . import core as _core
 from . import grid as gridmod
 
 ON = os.environ.get("COPPERWAY_ROUND", "1") != "0"
+ROOM = 256 << 20  # bytes of old footprints that may stay on the card (_tidy)
 DESK, FEET = 4_000_000, 8_000_000  # room on the card: words of 4 bytes that go there, cells of new footprints (more if a batch needs it)
+
+
+class Feet(dict):
+    """Net -> its footprint (route.Router._net_foot). `later` keeps the parts, and the first one who asks for the net joins them: during the
+    negotiation nobody does."""
+
+    def later(self, k: int, parts: list) -> None:
+        super().__setitem__(k, parts[0] if len(parts) == 1 else parts)
+
+    def __getitem__(self, k):
+        f = super().__getitem__(k)
+        if isinstance(f, list):
+            f = self[k] = torch.cat([t for t, _ in f]), torch.cat([v for _, v in f])
+        return f
+
+    def get(self, k, default=None):
+        return self[k] if k in self else default
+
+    def pop(self, k, *default):
+        if k in self:
+            self[k]
+        return super().pop(k, *default)
+
+    def items(self):
+        return [(k, self[k]) for k in self]
 
 
 def core(r):
@@ -33,11 +59,45 @@ def fits(r, batch) -> bool:
     for j in batch:
         if j.get("fat") is not None:
             return False
-        i0, i1, j0, j1 = j["win"]
-        for c in (j["src"], j["dst"]):
-            if not len(c) or c[:, 1].min() < i0 or c[:, 1].max() >= i1 or c[:, 2].min() < j0 or c[:, 2].max() >= j1:
-                return False
+        was = j.get("_inside")  # (the ends and the window seldom change)
+        if was is None or was[0] is not j["win"] or was[1] is not j["src"] or was[2] is not j["dst"]:
+            i0, i1, j0, j1 = j["win"]
+            ok = all(len(c) and c[:, 1].min() >= i0 and c[:, 1].max() < i1 and c[:, 2].min() >= j0 and c[:, 2].max() < j1 for c in (j["src"], j["dst"]))
+            was = j["_inside"] = j["win"], j["src"], j["dst"], ok
+        if not was[3]:
+            return False
     return True
+
+
+def _now(j, box):
+    """gridmod._old_path(j), for a path whose rows and columns are in `box`: first, last, first, last."""
+    P, (i0, i1, j0, j1) = j["path"], j["win"]
+    if not gridmod.BOUND or len(P) < 2 or box[0] < i0 or box[1] >= i1 or box[2] < j0 or box[3] >= j1:
+        return None
+    was = j.get("_ends")
+    if was is None or was[0] is not P or was[1] is not j["src"] or was[2] is not j["dst"]:
+        was = j["_ends"] = P, j["src"], j["dst"], bool((j["src"] == P[0]).all(1).any() and (j["dst"] == P[-1]).all(1).any())
+    return P if was[3] else None
+
+
+def _tidy(r) -> None:
+    """The footprints of one call lie in one piece of memory, which stays as long as one of them does. When most of it is of no use any more,
+    each footprint gets its own memory."""
+    held, live = {}, 0
+    for j in r.jobs:
+        if (f := j.get("_foot")) is not None:
+            for x in f[1]:
+                s = x.untyped_storage()
+                held[s.data_ptr()] = s.nbytes()
+                live += 8 * len(x)
+    if sum(held.values()) < 2 * live + ROOM:
+        return
+    for j in r.jobs:
+        if (f := j.get("_foot")) is not None:
+            j["_foot"] = f[0], tuple(x.clone() for x in f[1])
+    for k, js in r.by_net.items():  # (the parts that wait in r.foot are the old ones)
+        if k in r.foot:
+            r.foot.later(k, [r._job_foot(j) for j in js if j["path"] is not None])
 
 
 def _width(r, k: int) -> tuple:
@@ -48,13 +108,13 @@ def _width(r, k: int) -> tuple:
 
 
 def _span(r, j) -> tuple:
-    """The rows and columns that hold j's footprint: first, last, first, last. Kept until the path changes."""
+    """The rows and columns of j's path, and those that hold its footprint: first, last, first, last. Kept until the path changes."""
     c = j.get("_span")
     if c is None or c[0] is not j["path"]:
         (_, a, b), (_, y, z) = j["path"].min(0), j["path"].max(0)
         reach = r.k_pad if j.get("step") is not None else r._head(j)[1][2]  # (k_pad: no footprint reaches farther)
-        c = j["_span"] = j["path"], (int(a) - reach, int(y) + reach, int(b) - reach, int(z) + reach)
-    return c[1]
+        c = j["_span"] = j["path"], (int(a), int(y), int(b), int(z)), (int(a) - reach, int(y) + reach, int(b) - reach, int(z) + reach)
+    return c[1:]
 
 
 def _maps_bytes(r, batches) -> int:
@@ -106,11 +166,12 @@ def run(r, pc, batches, pres: float, ask_first: bool, going) -> tuple[int, int]:
             members.append(j)
             has = j["path"] is not None
             foot = r._job_foot(j) if has else None
+            box, span = _span(r, j) if has else (None, (0, 0, 0, 0))
             ft = (foot[0].data_ptr(), len(foot[0]), foot[1].data_ptr(), len(foot[1])) if has else (0, -1, 0, -1)
             vias, src, dst, old, was, kind, level = put(r._vias(j)), (0, 0), (0, 0), (0, 0), (0, -1), 0, 0
             if id(j) in todo:
                 src, dst, level = put(j["src"]), put(j["dst"]), g.owner_vs[j.get("via_level", 0)].data_ptr()
-                if (p := gridmod._old_path(j)) is not None:
+                if has and (p := _now(j, box)) is not None:
                     old = put(p)
                 b = j.get("blocked")
                 if b is not None and b[0] == j["win"] and b[1] == j.get("via_level", 0) and b[2] is j["src"] and b[3] is j["dst"]:
@@ -121,7 +182,7 @@ def run(r, pc, batches, pres: float, ask_first: bool, going) -> tuple[int, int]:
                     kind_rows.append((head.data_ptr(), int(length.max()), reach, *length.tolist()))
                 kind = kinds[key] | int(r._via_cells(j)) << 32
             path = put(j["path"]) if has and k in kept else (0, 0)
-            rows.append((n, *j["win"], *src, *dst, *old, bool(j.get("via_end")), *ft, *was, *vias, kind, level, *(_span(r, j) if has else (0, 0, 0, 0)), *path))
+            rows.append((n, *j["win"], *src, *dst, *old, bool(j.get("via_end")), *ft, *was, *vias, kind, level, *span, *path))
     if r._tht32 is None:
         r._tht32 = np.ascontiguousarray(r.tht_np, np.int32)
     lc = g.layer_cost.float().contiguous()
@@ -152,36 +213,40 @@ def run(r, pc, batches, pres: float, ask_first: bool, going) -> tuple[int, int]:
         raise
     t1 = time.monotonic()
     out, got = np.frombuffer(out, np.int64).reshape(-1, 9), np.frombuffer(got, np.int32).reshape(-1, 3).astype(np.int64)
-    base = [(c.data_ptr(), c) for c in chunks]
-
-    def feet(a, n):  # (a copy: the pieces of the core go back)
-        c, x = next((c, (a - b) // 8) for b, c in base if b <= a and a + 8 * n <= b + 8 * len(c)) if n else (keep[2], 0)
-        return c[x:x + n].clone()
+    feet = iter(torch.split(chunks[-1], out[:, [5, 7]].ravel().tolist()) if out[:, [5, 7]].any() else [])  # (all in the last piece)
     at = found = 0
     changed = set()
-    for i, state, np_, nv, t, nt, v, nc, nn in out.tolist():
+    for i, state, np_, nv, _, _, _, _, nn in out.tolist():
         j = members[i]
         path, vias, near = got[at:at + np_], got[at + np_:at + np_ + nv], got[at + np_ + nv:at + np_ + nv + nn]
         at += np_ + nv + nn
+        foot = next(feet, None), next(feet, None)
         j["tries"] = j.get("tries", 0) + 1
         if j["path"] is not None or state == 1:
             changed.add(j["net"])
         j["path"] = None
+        j.pop("_foot", None)  # (its memory can go)
         if state == 0:
             r.prof["blocked_skips"] += 1
             continue
         j["unreachable"] = state == 3
         if state == 1:
             j["path"] = path
-            j["_vias"], j["_foot"] = (path, vias), (path, (feet(t, nt), feet(v, nc)))
+            j["_vias"], j["_foot"] = (path, vias), (path, foot)
             j.pop("blocked", None)
             found += 1
         elif state == 3:
             j["blocked"] = j["win"], j.get("via_level", 0), j["src"], j["dst"], near.tobytes()
     for k in changed:  # (the counts have them already)
-        r.foot.pop(k, None)
-        if (f := r._net_foot(k)) is not None:
-            r.foot[k] = f
+        dict.pop(r.foot, k, None)
+        parts = [r._job_foot(j) for j in r.by_net[k] if j["path"] is not None]
+        if parts and isinstance(r.foot, Feet):
+            r.foot.later(k, parts)
+        elif parts:
+            r.foot[k] = r._net_foot(k)
+    r._rounds += 1
+    if r._rounds % 32 == 0 and isinstance(r.foot, Feet):
+        _tidy(r)
     now = time.monotonic()
     gridmod.STATS["relax_iters"] += passes
     gridmod.STATS["batches"] += searches

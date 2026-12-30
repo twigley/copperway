@@ -103,6 +103,46 @@ impl Cuda {
     }
 }
 
+/// Page-locked room for what goes to the card: the driver takes it from there without a stop. Two halves, for two batches in turn.
+pub struct Outbox {
+    room: *mut u8,
+    half: usize,
+    at: usize,
+    now: usize,
+}
+unsafe impl Send for Outbox {}
+
+impl Cuda {
+    pub fn outbox(&self, half: usize) -> Result<Outbox, String> {
+        unsafe {
+            ok(cu::cuCtxSetCurrent(self.ctx), "cuCtxSetCurrent")?;
+            let mut room: *mut c_void = null_mut();
+            ok(cu::cuMemHostAlloc(&mut room, 2 * half, 0), "cuMemHostAlloc")?; // (kept until the process ends)
+            Ok(Outbox { room: room as *mut u8, half, at: 0, now: 0 })
+        }
+    }
+}
+
+impl Outbox {
+    /// The next batch: its half is free, because the host waited for the card in the batch between.
+    pub fn turn(&mut self) {
+        (self.now, self.at) = (1 - self.now, 0);
+    }
+
+    /// Where the driver can read these bytes until the turn after the next; the bytes themselves if there is no room.
+    pub fn keep(&mut self, src: *const u8, n: usize) -> *const u8 {
+        if self.at + n > self.half {
+            return src;
+        }
+        unsafe {
+            let to = self.room.add(self.now * self.half + self.at);
+            std::ptr::copy_nonoverlapping(src, to, n);
+            self.at = (self.at + n).next_multiple_of(64);
+            to
+        }
+    }
+}
+
 /// Small copies to the host that do not hold up the work: `post` queues one, `wait` waits for that one only. Two places, used in turn, of `size` int32 each.
 pub struct Mail {
     ctx: cu::CUcontext,

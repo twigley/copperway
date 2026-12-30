@@ -14,9 +14,11 @@ use crate::{core, costs_words, cuda, foot_launch, launch, near_vias, search_word
 const INF_BITS: i64 = 0x7f80_0000;
 const JOB: usize = 28;
 const KIND: usize = 10;
+const ROW: usize = 9; // of the answer
 const CHUNK: i64 = 1 << 20; // cells of footprints in one piece of memory
 const POST: usize = 4096; // the most sizes of footprints that come back without a wait
-static MAIL: OnceLock<Result<Mutex<cuda::Mail>, String>> = OnceLock::new();
+const OUT: usize = 8 << 20; // bytes for each half of the outbox
+static POSTS: OnceLock<Result<Mutex<Post>, String>> = OnceLock::new();
 
 /// The board, as addresses: on the card, but for tht_host (H, W) int32.
 #[derive(FromPyObject)]
@@ -82,8 +84,12 @@ fn desk(b: &Board, alloc: &Bound<'_, PyAny>, k: i64, words: usize) -> PyResult<u
     if words as i64 <= part { Ok(b.desk + 4 * (k * part) as u64) } else { alloc.call1(((words as i64 + 1) / 2,))?.extract() }
 }
 
-fn send<T>(c: &Core, to: u64, words: &[T], stream: u64) -> PyResult<()> {
-    if words.is_empty() { Ok(()) } else { c.driver.write(to, words.as_ptr() as u64, std::mem::size_of_val(words), stream).map_err(err) }
+/// Page-locked memory of the calls: for the sizes that come back, and for the words that go to the card.
+struct Post { mail: cuda::Mail, out: std::cell::RefCell<cuda::Outbox> }
+
+fn send<T>(c: &Core, post: &Post, to: u64, words: &[T], stream: u64) -> PyResult<()> {
+    let n = std::mem::size_of_val(words);
+    if n == 0 { Ok(()) } else { c.driver.write(to, post.out.borrow_mut().keep(words.as_ptr() as *const u8, n) as u64, n, stream).map_err(err) }
 }
 
 /// Lists of cells of one net in one of the two maps: their table on the card, how many lists, how many cells.
@@ -258,11 +264,11 @@ struct Answer { rows: Vec<i64>, cells: Vec<Cell> }
 
 /// Gives the new footprints of a batch a place of their own, and adds the batch to the answer.
 #[allow(clippy::too_many_arguments)]
-fn settle(c: &Core, f: &Batch, call: &Call, mail: &cuda::Mail, alloc: &Bound<'_, PyAny>, arena: &mut Arena, jobs: &mut [Job], o: Open,
+fn settle(c: &Core, f: &Batch, call: &Call, post: &Post, alloc: &Bound<'_, PyAny>, arena: &mut Arena, jobs: &mut [Job], o: Open,
           answer: &mut Answer) -> PyResult<()> {
     let (b, m) = (&call.b, 2 * o.group.len());
     let sizes = if o.posted {
-        mail.wait(0, m).map_err(err)?
+        post.mail.wait(0, m).map_err(err)?
     } else {
         let mut host = vec![0i32; m];
         if m > 0 {
@@ -286,7 +292,7 @@ fn settle(c: &Core, f: &Batch, call: &Call, mail: &cuda::Mail, alloc: &Bound<'_,
         }
         let (rows, cells) = table(lists.into_iter());
         let (mut t, mut n, mut out) = (desk(b, alloc, 3, 2 * rows.len())?, rows.len() as i32 / 3, to - 8 * total as u64);
-        send(c, t, &rows, b.stream)?;
+        send(c, post, t, &rows, b.stream)?;
         foot_launch(c, f.lists_copy, cells, b.stream, args!(t, n, out))?;
     }
     for (p, &x) in o.batch.iter().enumerate() {
@@ -304,7 +310,7 @@ fn settle(c: &Core, f: &Batch, call: &Call, mail: &cuda::Mail, alloc: &Bound<'_,
 /// address of the via map, span of the footprint (4), whole path (start, length; only of a net with a partner). The connections of a net are side by side, in the order of the router.
 /// nets (n, NET) int64: id, class, seek, grow, table of holes, first job, how many, then as in Net. A net and its partner are both there. kinds (n, KIND). holes: (start, length) in `cells` for each table.
 /// batches: Hb, Wb, how many jobs, the jobs, for each. going(): false ends the work before the next batch (not asked for the first one).
-/// Returns the batches done, a row (job, state, path cells, vias, tracks and vias of the footprint with their addresses, near vias) for each job
+/// Returns the batches done, a row (job, state, path cells, vias, address and length of the footprint for tracks and for vias, near vias) for each job
 /// of them, the cells of these lists, and (passes, cells searched, searches, seconds for costs, search, footprints).
 /// state: 0 known to have no way, 1 a path, 2 none, 3 none and no way exists.
 #[pyfunction]
@@ -316,8 +322,9 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
     let Driver::Cuda(driver) = &c.driver else { return Err(err("no batch calls on this card")) };
     let (f, marks) = c.batch.zip(c.foot).ok_or_else(|| err("no batch calls on this card"))?;
     let mark: Function = marks[if b.i16 { 0 } else { 1 }];
-    let mail = MAIL.get_or_init(|| driver.mail(POST).map(Mutex::new)).as_ref().map_err(|e| err(e.clone()))?;
-    let mail = mail.lock().unwrap_or_else(|e| e.into_inner());
+    let post = POSTS.get_or_init(|| Ok(Mutex::new(Post { mail: driver.mail(POST)?, out: driver.outbox(OUT)?.into() }))).as_ref().map_err(|e| err(e.clone()))?;
+    let post = post.lock().unwrap_or_else(|e| e.into_inner());
+    let mut waited = false; // since the last turn of the outbox
     let start = Instant::now();
     let end = b.deadline.map(|s| start + Duration::from_secs_f64(s.clamp(0.0, 1e8)));
     let cells: Vec<Cell> = i32s(cells).chunks_exact(3).map(|x| [x[0], x[1], x[2]]).collect();
@@ -369,13 +376,16 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
             Some(r) => r,
             None => {
                 if let Some(o) = open.take() {
-                    settle(c, &f, &call, &mail, &alloc, &mut arena, &mut jobs, o, &mut answer)?;
+                    settle(c, &f, &call, &post, &alloc, &mut arena, &mut jobs, o, &mut answer)?;
                 }
                 call.prepare(&jobs, todo[done].clone())
             }
         };
         done += 1;
         let (hb, wb) = (r.hb, r.wb);
+        if std::mem::take(&mut waited) {
+            post.out.borrow_mut().turn();
+        }
         // each net that can change, and where: the new paths stay in their windows. A footprint of the net that no change comes near would only
         // be taken out of the counts and put back
         let mut moved: Vec<(usize, [i32; 4])> = Vec::new();
@@ -390,7 +400,7 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
         // while the card searches: the last batch gets its sizes, the counts lose this one's old paths, and the next batch gets ready
         let mut meanwhile = || -> PyResult<()> {
             if let Some(o) = open.take() {
-                settle(c, &f, &call, &mail, &alloc, &mut arena, &mut jobs, o, &mut answer)?;
+                settle(c, &f, &call, &post, &alloc, &mut arena, &mut jobs, o, &mut answer)?;
             }
             for &x in &r.batch {
                 if let Some(f) = jobs[x].foot {
@@ -410,7 +420,7 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
                 }
             }
             let to = desk(b, &alloc, 3, 2 * rows.len())?;
-            send(c, to, &rows, b.stream)?;
+            send(c, &post, to, &rows, b.stream)?;
             let mut all = all.into_iter().map(|two| two.map(|(at, n, cells)| (to + 8 * at as u64, n, cells)));
             for [t, v] in all.by_ref().take(changed.len()) {
                 count(c, &f, t, &[], b.occ_t, b.bits, -1.0, b.stream)?;
@@ -446,15 +456,18 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
             let flags = walks + 8 * (bn * maxlen) as u64;
             let dev = desk(b, &alloc, 0, r.host.len())?;
             let dev_search = desk(b, &alloc, 1, 2 * r.send.len())?;
-            costs_words(r.host.as_ptr() as u64, r.host.len() as i64, dev, bn, 0, vec![], r.feet, r.zones, r.pairs.clone(), near_pair, b.occ_t, b.occ_v,
+            send(c, &post, dev, &r.host, b.stream)?; // (both before the costs: nothing stops the card then)
+            send(c, &post, dev_search, &r.send, b.stream)?;
+            costs_words(0, r.host.len() as i64, dev, bn, 0, vec![], r.feet, r.zones, r.pairs.clone(), near_pair, b.occ_t, b.occ_v,
                         o, ov, b.hist, b.layer_cost, b.owner_t, b.owner_n, b.tht, if r.zones > 0 { zone } else { 0 }, cc, cv, b.l, b.h, b.w, hb as i32,
                         wb as i32, b.pres, b.via_cost, false, b.i16, b.stream)?;
             near_vias(dev, bn, r.lists.clone(), hb as i32, wb as i32, cv, b.stream)?;
             let t1 = Instant::now();
             spent[0] += (t1 - t0).as_secs_f64();
             let limit = 4 * (hb + wb) * l;
-            let (took, words) = search_words(r.send.as_ptr() as u64, r.send.len() as i64, dev_search, o, cc, cv, flags, walks, bn, l, hb, wb, r.t as i64,
+            let (took, words) = search_words(0, r.send.len() as i64, dev_search, o, cc, cv, flags, walks, bn, l, hb, wb, r.t as i64,
                                              r.n_src, r.n_old, 2, 8, 4, limit, maxlen, b.tie, b.stream, &mut meanwhile)?;
+            waited = true; // (search_words reads the paths)
             let settled = took < limit && !end.is_some_and(|e| Instant::now() > e);
             passes += took;
             searches += 1;
@@ -516,7 +529,7 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
         let rows = host.len();
         host.resize(rows + 2 * group.len(), 0);
         let dev = desk(b, &alloc, 2, host.len())?;
-        send(c, dev, &host, b.stream)?;
+        send(c, &post, dev, &host, b.stream)?;
         let sizes = dev + 4 * rows as u64;
         for (i, (&(p, mut cap, _, mut out), &(at, n))) in group.iter().zip(&starts).enumerate() {
             let (net, k) = (&nets[jobs[r.batch[p]].net], &call.kinds[jobs[r.batch[p]].kind]);
@@ -536,13 +549,21 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
         }
         let posted = (1..=POST / 2).contains(&group.len());
         if posted {
-            mail.post(0, sizes, 2 * group.len(), b.stream).map_err(err)?;
+            post.mail.post(0, sizes, 2 * group.len(), b.stream).map_err(err)?;
         }
         open = Some(Open { batch: r.batch, state, paths, near: r.near, group, sizes, posted });
         spent[2] += t2.elapsed().as_secs_f64();
     }
     if let Some(o) = open.take() {
-        settle(c, &f, &call, &mail, &alloc, &mut arena, &mut jobs, o, &mut answer)?;
+        settle(c, &f, &call, &post, &alloc, &mut arena, &mut jobs, o, &mut answer)?;
+    }
+    // all footprints that stay, one after the other in the order of the rows, in the last piece of memory
+    let lists = answer.rows.chunks(ROW).flat_map(|r| [(r[4] as u64, r[5], 0), (r[6] as u64, r[7], 0)]);
+    let (rows, cells) = table(lists);
+    if cells > 0 {
+        let (mut t, mut n, mut to): (u64, i32, u64) = (desk(b, &alloc, 3, 2 * rows.len())?, rows.len() as i32 / 3, alloc.call1((cells,))?.extract()?);
+        send(c, &post, t, &rows, b.stream)?;
+        foot_launch(c, f.lists_copy, cells, b.stream, args!(t, n, to))?;
     }
     let rows: Vec<u8> = answer.rows.iter().flat_map(|x| x.to_le_bytes()).collect();
     let out: Vec<u8> = answer.cells.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
