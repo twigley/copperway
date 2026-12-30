@@ -106,6 +106,8 @@ struct Batch {
     lists_copy: Function,
     list_count: Function,
     walk: Function,
+    lists_hit: Function,
+    list_set: Function,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
 unsafe impl Send for Core {}
@@ -135,7 +137,7 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
                                         bound: func("tile_bound")?, slack: func("tile_slack")?, pack: func("tile_pack")?,
                                         lists_count: func("lists_count")?, lists_clear: func("lists_clear")?, lists_out: func("lists_out")?,
                                         zone_out: func("zone_out")?, lists_copy: func("lists_copy")?, list_count: func("list_count")?,
-                                        walk: func("tile_walk")? }),
+                                        walk: func("tile_walk")?, lists_hit: func("lists_hit")?, list_set: func("list_set")? }),
         Driver::Hip(_) => None,
     };
     Ok(Core { foot, tiles, batch, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
@@ -482,6 +484,59 @@ fn costs_words(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
     foot_launch(c, f.no_via, n_no, stream, args!(at, n, cvv))
 }
 
+/// Which connections one connection touches. host: `words` int64, copied to dev. tests: (cells of the one, how many, 1 for the map of vias, word where the
+/// table of lists starts (kernels.cu lists_hit), how many lists, their cells) with an address, or a word below 2^32, for the cells of the one; the
+/// addresses in the tables may be words too. Returns n int32: 1 for each connection of which a list has a cell of the one. bits as in foot_mark.
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn touching(host: Vec<i64>, dev: u64, tests: Vec<(u64, i64, i32, i64, i32, i64)>, n: usize, bits: u64, l: i32, h: i32, w: i32, stream: u64)
+            -> PyResult<Vec<i32>> {
+    let c = core()?;
+    let (f, marks) = c.batch.zip(c.foot).ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
+    let place = |a: u64| if a < 1 << 32 { dev + 8 * a } else { a };
+    let mut host = host;
+    for t in &tests {
+        for k in 0..t.4 as usize {
+            let at = t.3 as usize + 3 * k;
+            host[at] = place(host[at] as u64) as i64;
+        }
+    }
+    let flags = dev + 8 * host.len() as u64; // (dev has room for n more words)
+    c.driver.write(dev, host.as_ptr() as u64, 8 * host.len(), stream).map_err(PyRuntimeError::new_err)?;
+    c.driver.zero(flags, 4 * n, stream).map_err(PyRuntimeError::new_err)?;
+    let vias = bits + 4 * ((l as i64 * h as i64 * w as i64 + 31) / 32) as u64;
+    for (cells, mut m, layer, at, mut k, total) in tests {
+        let (mut a, mut b, mut t, mut fl) = (place(cells), if layer == 1 { vias } else { bits }, dev + 8 * at as u64, flags);
+        if m == 0 || total == 0 {
+            continue;
+        }
+        foot_launch(c, f.list_set, m, stream, args!(a, m, b))?;
+        foot_launch(c, f.lists_hit, total, stream, args!(t, k, b, fl))?;
+        foot_launch(c, marks[3], m, stream, args!(a, m, b))?;
+    }
+    let mut out = vec![0i32; n];
+    c.driver.read(out.as_mut_ptr() as *mut c_void, flags, 4 * n, stream).map_err(PyRuntimeError::new_err)?;
+    Ok(out)
+}
+
+/// The counts in one window without the footprint of one net: o (L, h, w) and ov (h, w) float32, any content. row: 10 int32 on the host (i0, j0, h, w,
+/// then anything), copied to dev; idx_t, idx_v: the net's cells for tracks and for vias (a cell may be there twice). Nvidia only.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn others_window(row: u64, dev: u64, occ_t: u64, occ_v: u64, idx_t: u64, n_t: i64, idx_v: u64, n_v: i64, o: u64, ov: u64, l: i32, h: i32, w: i32,
+                 hb: i32, wb: i32, stream: u64) -> PyResult<()> {
+    let c = core()?;
+    let f = c.batch.ok_or_else(|| PyRuntimeError::new_err("no batch calls on this card"))?;
+    c.driver.write(dev, row, 40, stream).map_err(PyRuntimeError::new_err)?;
+    let (mut ot, mut ovv, mut jb, mut o_, mut ov_, mut l_, mut h_, mut w_, mut hb_, mut wb_) = (occ_t, occ_v, dev, o, ov, l, h, w, hb, wb);
+    launch(c, f.counts, (((hb as i64 * wb as i64 + 255) / 256) as u32, 1), 256, stream, args!(ot, ovv, jb, o_, ov_, l_, h_, w_, hb_, wb_))?;
+    for (mut idx, mut n, mut occ, mut out, mut planes) in [(idx_t, n_t, occ_t, o, l), (idx_v, n_v, occ_v, ov, 1)] {
+        let mut job = 0i32;
+        foot_launch(c, f.own_out, n, stream, args!(idx, n, jb, occ, out, job, planes, h_, w_, hb_, wb_))?;
+    }
+    Ok(())
+}
+
 /// After costs_batch, with the words it copied to dev: no via near these other vias of the same net. b as there; lists: (word where the vias
 /// start, how many, word where the offsets start, how many) for each size of hole (kernels.cu near_via). Nvidia only.
 #[pyfunction]
@@ -689,6 +744,8 @@ fn pcbroute_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(costs, m)?)?;
     m.add_function(wrap_pyfunction!(costs_batch, m)?)?;
     m.add_function(wrap_pyfunction!(near_vias, m)?)?;
+    m.add_function(wrap_pyfunction!(others_window, m)?)?;
+    m.add_function(wrap_pyfunction!(touching, m)?)?;
     m.add_function(wrap_pyfunction!(search_tiles, m)?)?;
     m.add_function(wrap_pyfunction!(foot_mark, m)?)?;
     m.add_function(wrap_pyfunction!(foot_count, m)?)?;

@@ -372,6 +372,7 @@ class Router:
         self._pair_layer: int | None = None  # (the followed net's main layer, during _follow)
         self._side = None  # (connection id, (h, w) mask: the band side it may use, during _follow with side)
         self._nv: dict = {}  # net -> (its paths, its vias, owner index): _net_vias
+        self._too_near: dict = {}  # net -> (its vias, the limit, those too near to a via of another connection): all_conflicts
         # only nets wider than plain ones shape the search; the user's plain width is applied afterwards, where it fits
         self.seek = [e if r.net_width.get(n) or m or _power(n) else 0 for e, n, m in zip(self.extra, b.nets, self.must)]
         # a wide track's footprint reaches (w - track) farther than a normal one's
@@ -771,10 +772,18 @@ class Router:
         (own_grow: _via_cells of a connection, None: the class's)."""
         g, (i0, i1, j0, j1) = self.g, win
         occ_t, occ_v = self._occ(k)
-        t = occ_t.view(g.L, g.H, g.W)[:, i0:i1, j0:j1].clone()
-        v = occ_v.view(g.H, g.W)[i0:i1, j0:j1].clone()
-        f = self.foot.get(k)
-        if f is not None:
+        f, pc = self.foot.get(k), self._foot_core()
+        if hasattr(pc, "others_window") and i1 > i0 and j1 > j0:
+            t = torch.empty((g.L, i1 - i0, j1 - j0), device=self.dev)
+            v = torch.empty((i1 - i0, j1 - j0), device=self.dev)
+            row, dev = np.array([i0, j0, i1 - i0, j1 - j0, 0, 0, 0, 0, 0, 0], np.int32), torch.empty(10, dtype=torch.int32, device=self.dev)
+            ft, fv = (x.contiguous() for x in f) if f is not None else (occ_t[:0], occ_t[:0])
+            pc.others_window(row.ctypes.data, dev.data_ptr(), occ_t.data_ptr(), occ_v.data_ptr(), ft.data_ptr(), len(ft), fv.data_ptr(), len(fv),
+                             t.data_ptr(), v.data_ptr(), g.L, g.H, g.W, i1 - i0, j1 - j0, torch.cuda.current_stream().cuda_stream)
+        else:
+            t = occ_t.view(g.L, g.H, g.W)[:, i0:i1, j0:j1].clone()
+            v = occ_v.view(g.H, g.W)[i0:i1, j0:j1].clone()
+        if f is not None and not hasattr(pc, "others_window"):
             for idx, tgt in ((f[0], t), (f[1], v)):
                 ii, jj = idx % (g.H * g.W) // g.W - i0, idx % g.W - j0
                 m = (ii >= 0) & (ii < i1 - i0) & (jj >= 0) & (jj < j1 - j0)
@@ -838,6 +847,14 @@ class Router:
                 self._refresh({k})
         return n
 
+    @staticmethod
+    def _cell_set(j) -> frozenset:
+        """The cells of j's path, kept until the path changes."""
+        c = j.get("_cells")
+        if c is None or c[0] is not j["path"]:
+            c = j["_cells"] = j["path"], frozenset(map(tuple, j["path"].tolist()))
+        return c[1]
+
     def _pull(self, t0: float, budget_s: float) -> int:
         """Jogs pulled straight: a stretch of one layer with two or more bends becomes one 45-degree bend where that
         is clear of everything, no narrower anywhere, between the same points. Branch points and vias stay. A cell
@@ -853,6 +870,17 @@ class Router:
                     return gone
                 if P is None or len(P) < 4:
                     continue
+                rest = [o for o in jobs if o is not j and o["path"] is not None]
+                hold = {tuple(o["path"][i].tolist()) for o in rest for i in (0, -1)}
+                step = np.diff(P, axis=0)
+                bend = (step[1:] != step[:-1]).any(1).tolist()
+                turn = [0] + [t for t in range(1, len(P) - 1) if bend[t - 1] or (hold and tuple(P[t].tolist()) in hold)]
+                turn.append(len(P) - 1)
+                fixed = {t for t in turn if t in (0, len(P) - 1) or tuple(P[t].tolist()) in hold or step[t - 1][0] or step[t][0]}
+                stops = [n for n, t in enumerate(turn) if t in fixed]
+                if all(z - a < 3 for a, z in zip(stops, stops[1:])):
+                    continue  # nowhere two bends between two fixed points
+                met = [self._cell_set(o) for o in rest]
                 i0, i1, j0, j1 = j["win"]
                 others = self._others(k, j["win"])[0]
                 mine = lambda o: (o[ci, :, i0:i1, j0:j1] == FREE) | (o[ci, :, i0:i1, j0:j1] == k)  # noqa: E731
@@ -864,18 +892,12 @@ class Router:
                     fits = self._wide_ok(mine(g.owner_t), m) & (_box_max(others, m) <= 0)
                     lv = torch.where(self._escape(k)[i0:i1, j0:j1], lv, torch.where(fits, 2, -1))
                 lv = torch.where(others > 0, -1, lv).cpu().numpy()
-                hold = {tuple(o["path"][i].tolist()) for o in jobs if o is not j and o["path"] is not None for i in (0, -1)}
-                met = hold | {c for o in jobs if o is not j and o["path"] is not None for c in map(tuple, o["path"].tolist())}
-                step = np.diff(P, axis=0)
-                turn = [0] + [t for t in range(1, len(P) - 1) if (step[t] != step[t - 1]).any() or tuple(P[t].tolist()) in hold]
-                turn.append(len(P) - 1)
-                fixed = {t for t in turn if t in (0, len(P) - 1) or tuple(P[t].tolist()) in hold or step[t - 1][0] or step[t][0]}
                 out, a = [P[:1]], 0
                 while a < len(turn) - 1:
                     b, new = a + 1, None
                     stop = next(n for n in range(a + 1, len(turn)) if turn[n] in fixed)
                     for n in range(stop, a + 2, -1):  # (the farthest first; at least two bends between)
-                        keep = tuple(tuple(P[t].tolist()) in met for t in (turn[a], turn[n]))
+                        keep = tuple(any(tuple(P[t].tolist()) in s for s in met) for t in (turn[a], turn[n]))
                         new = _octile_clear(P[turn[a]:turn[n] + 1], lv, i0, j0, keep)
                         if new is not None:
                             b, gone = n, gone + (n - a - 2)
@@ -1605,18 +1627,24 @@ class Router:
         return near
 
     def _touching(self, j) -> list:
-        (jt, jv), (pt, pv), m = self._job_foot(j), self._flat(j), self.k_pad
-        g, w = self.g, j["win"]
-        cand = [v for v in self.jobs if v["net"] != j["net"] and v["path"] is not None and not (
-            v["win"][1] + m <= w[0] or w[1] + m <= v["win"][0] or v["win"][3] + m <= w[2] or w[3] + m <= v["win"][2])]
+        g, d = self.g, self._via_cells(j)  # (a via larger than the footprints assume: see all_conflicts)
+        (a0, a1, b0, b1), (f0, f1, h0, h1) = rounds_mod._span(self, j)
+        a0, a1, b0, b1, cand = a0 - d, a1 + d, b0 - d, b1 + d, []
+        for v in self.jobs:  # its footprint can reach our path, or ours its path
+            if v["net"] != j["net"] and v["path"] is not None:
+                p, f = rounds_mod._span(self, v)
+                if (f[0] <= a1 and a0 <= f[1] and f[2] <= b1 and b0 <= f[3]) or (p[0] <= f1 and f0 <= p[1] and p[2] <= h1 and h0 <= p[3]):
+                    cand.append(v)
         if not cand:
             return []
+        if hasattr(pc := self._foot_core(), "touching"):
+            return self._touching_core(pc, j, cand, d)
+        (jt, jv), (pt, pv) = self._job_foot(j), self._flat(j)
 
         HW = g.H * g.W
         rows = torch.cat([jt % HW // g.W, jv // g.W, pt % HW // g.W, pv // g.W])
         cols = torch.cat([jt % g.W, jv % g.W, pt % g.W, pv % g.W])
         i0, i1, j0, j1 = (int(x) for x in torch.stack([rows.min(), rows.max() + 1, cols.min(), cols.max() + 1]).tolist())
-        d = self._via_cells(j)  # (a via larger than the footprints assume: see all_conflicts)
         i0, i1, j0, j1 = i0 - d, i1 + d, j0 - d, j1 + d
         h, w = i1 - i0, j1 - j0  # everything of j's lies in this box: masks over it, not the board
 
@@ -1643,6 +1671,48 @@ class Router:
                                           torch.as_tensor([len(c) for c in cells], device=self.dev))
             n.index_add_(0, who, M[local(torch.cat(cells), layered)].float())
         return [v for v, y in zip(cand, (n > 0).tolist()) if y]
+
+    def _touching_core(self, pc, j, cand: list, d: int) -> list:
+        """_touching for the candidates, in one call of the core. d: cells that j's vias are larger than the footprints assume."""
+        g = self.g
+        host, tests, at = [], [], 0
+
+        def put(x):
+            nonlocal at
+            host.append(x)
+            at += len(x)
+            return at - len(x)
+
+        def table(lists):  # (address or place in host, how many cells) of each candidate
+            rows, end = [], 0
+            for c, (a, n) in enumerate(lists):
+                if n:
+                    end += n
+                    rows += [a, end, c]
+            return put(np.array(rows, np.int64)), len(rows) // 3, end
+        P, V = self._flat_np(j)
+        if d and len(V):
+            i, c = np.divmod(V, g.W)
+            o = np.arange(-d, d + 1)
+            i, c = (i[:, None, None] + o[:, None]).repeat(len(o), 2).ravel(), (c[:, None, None] + o).repeat(len(o), 1).ravel()
+            V = i[ok] * g.W + c[ok] if len(ok := np.nonzero((i >= 0) & (i < g.H) & (c >= 0) & (c < g.W))[0]) else V
+        feet, paths = [self._job_foot(v) for v in cand], [self._flat_np(v) for v in cand]
+        (jt, jv), mine = self._job_foot(j), (put(P), put(V))
+        for part, one in ((0, jt), (1, jv)):
+            tests.append((mine[part], len((P, V)[part]), part, *table([(f[part].data_ptr(), len(f[part])) for f in feet])))  # our path in its footprint
+            tests.append((one.data_ptr(), len(one), part, *table([(put(p[part]), len(p[part])) for p in paths])))  # its path in ours
+        words = np.concatenate(host)
+        dev = torch.empty(len(words) + len(cand), dtype=torch.int64, device=self.dev)
+        hit = pc.touching(words.tolist(), dev.data_ptr(), tests, len(cand), self._bits.data_ptr(), g.L, g.H, g.W, torch.cuda.current_stream().cuda_stream)
+        return [v for v, y in zip(cand, hit) if y]
+
+    def _flat_np(self, j) -> tuple:
+        """_flat off the card."""
+        c = j.get("_flat_np")
+        if c is None or c[0] is not j["path"]:
+            p, v, g = j["path"], self._vias(j), self.g
+            c = j["_flat_np"] = p, (((p[:, 0] * g.H + p[:, 1]) * g.W + p[:, 2]).astype(np.int64), (v[:, 1] * g.W + v[:, 2]).astype(np.int64))
+        return c[1]
 
     def _net_vias(self, k):
         """Every via of net k's connections, (n, 3), and the index in by_net[k] of the connection each belongs to;
@@ -1800,14 +1870,17 @@ class Router:
             out[id(j)] = np.concatenate([j["path"][on], v[von]])
             a, b = a + n, b + len(v)
         for k, jobs in self.by_net.items():  # same-net vias of different connections too close (not the same cell)
-            vv = [(j, c) for j in jobs if j["path"] is not None for c in self._vias(j)]
-            if len(vv) < 2:
+            vias, own = self._net_vias(k)
+            if len(vias) < 2:
                 continue
-            P = np.array([c[1:] for _, c in vv], float)
-            d2 = ((P[:, None] - P[None]) ** 2).sum(-1)
-            for x, y in zip(*np.nonzero((d2 > 0) & (d2 < self._holes(k)[1]))):
-                if vv[x][0] is not vv[y][0]:
-                    out[id(vv[x][0])] = np.concatenate([out[id(vv[x][0])], vv[x][1][None]])
+            was, lim = self._too_near.get(k), self._holes(k)[1]
+            if was is None or was[0] is not vias or was[1] != lim:  # (only for a net with another path)
+                d2 = ((vias[:, None, 1:].astype(float) - vias[None, :, 1:]) ** 2).sum(-1)
+                x, _ = np.nonzero((d2 > 0) & (d2 < lim) & (own[:, None] != own))
+                was = self._too_near[k] = vias, lim, x
+            for x in was[2]:
+                j = jobs[own[x]]
+                out[id(j)] = np.concatenate([out[id(j)], vias[x][None]])
         return [out[id(j)] for j in self.jobs]
 
     def run(self, iters: int = 2000, budget_s: float = 600.0, log=print, progress=None) -> dict:

@@ -656,6 +656,20 @@ extern "C" __global__ void lists_clear(const long long *lists, int n, unsigned *
     if (e < lists[3 * n - 2]) bits[listed(lists, n, e, &job) >> 5] = 0;
 }
 
+// flags[job] = 1 for each list with a cell whose bit is set. list_set sets the bits of one list.
+extern "C" __global__ void lists_hit(const long long *lists, int n, const unsigned *bits, int *flags) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= lists[3 * n - 2]) return;
+    int job;
+    const long long c = listed(lists, n, e, &job);
+    if (bits[c >> 5] >> (c & 31) & 1) flags[job] = 1;
+}
+
+extern "C" __global__ void list_set(const long long *idx, long long n, unsigned *bits) {
+    const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e < n) atomicOr(bits + (idx[e] >> 5), 1u << (idx[e] & 31));
+}
+
 // All lists one after the other, in one place.
 extern "C" __global__ void lists_copy(const long long *lists, int n, long long *out) {
     const long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
