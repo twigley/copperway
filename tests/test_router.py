@@ -847,7 +847,9 @@ def test_mask_opening_drawn_as_a_line_blocks_other_nets(tmp_path):
 
 
 @pytest.mark.parametrize("dev", DEVICES)
-def test_batched_footprints_equal_one_by_one(tmp_path, dev):
+def test_batched_footprints_equal_one_by_one(tmp_path, monkeypatch, dev):
+    from copperway.router import route
+    monkeypatch.setattr(route, "FOOT_CORE", False)  # (with the core, so few connections go one by one: tests/test_core.py)
     b = bmod.load(_board(tmp_path))
     r = Router(b, 0.1, dev)
     r.run(iters=5, budget_s=60, log=lambda *_: None)
