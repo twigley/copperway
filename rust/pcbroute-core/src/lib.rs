@@ -7,7 +7,7 @@ mod cuda;
 mod hip;
 
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -102,12 +102,14 @@ struct Batch {
     lists_count: Function,
     lists_clear: Function,
     lists_out: Function,
+    zone_out: Function,
 }
 // The handles are plain driver handles, valid from any thread: each launch sets the context (CUDA) or device (HIP) there.
 unsafe impl Send for Core {}
 unsafe impl Sync for Core {}
 
 static CORE: OnceLock<Result<Core, String>> = OnceLock::new();
+static MAIL: OnceLock<Result<Mutex<cuda::Mail>, String>> = OnceLock::new();
 
 fn build(driver: Driver, arch: String) -> Result<Core, String> {
     let func = |name: &str| driver.function(name);
@@ -125,7 +127,8 @@ fn build(driver: Driver, arch: String) -> Result<Core, String> {
                                         pair_grow: func("pair_grow")?, pair_near: func("pair_near")?, no_via: func("no_via")?, near_via: func("near_via")?, start: func("tile_start")?,
                                         source: func("tile_source")?, pick: func("tile_pick")?, ends: func("tile_ends")?, wipe: func("foot_wipe")?,
                                         bound: func("tile_bound")?, slack: func("tile_slack")?, pack: func("tile_pack")?,
-                                        lists_count: func("lists_count")?, lists_clear: func("lists_clear")?, lists_out: func("lists_out")? }),
+                                        lists_count: func("lists_count")?, lists_clear: func("lists_clear")?, lists_out: func("lists_out")?,
+                                        zone_out: func("zone_out")? }),
         Driver::Hip(_) => None,
     };
     Ok(Core { foot, tiles, batch, scans, via: func("via")?, trace: func("trace")?, transpose: func("transpose")?,
@@ -323,7 +326,8 @@ fn relax(d: u64, c_: u64, ct: u64, dt: u64, cv: u64, tgt: u64, prev: u64, state:
 /// The search in tiles (kernels.cu tile_relax): D to the fixed point, except where no better path can go. Nvidia only.
 /// D (B, L, H, W) float32 in place, C, CV (B, H, W); bx (B, 6) float32 (kernels.cu); best (B,) float32 inf; act (2 x tiles,) and
 /// col (B x tile rows x tile columns,) uint8 zeros; tgt (B, T) int64 flat cells
-/// per job; state (5,) int32 zeros. The host reads the state after `first` passes, then after each `more`. Returns the passes used.
+/// per job; state (5,) int32 zeros. The host reads the state after `first` passes, then after each `more`, while the next ones are in the
+/// queue already (a pass after the end does nothing). Returns the passes used.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 fn relax_tiles(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64, tgt: u64, state: u64, b: i64, l: i64,
@@ -332,9 +336,21 @@ fn relax_tiles(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64,
     let f = c.tiles.ok_or_else(|| PyRuntimeError::new_err("no tiles on this card"))?;
     let columns = b * ((h + 31) / 32) * ((w + 31) / 32);
     let (tiles, n) = (columns * l, b * t);
-    let mut host = [0i32; 5];
+    let Driver::Cuda(driver) = &c.driver else { return Err(PyRuntimeError::new_err("no tiles on this card")) };
+    let mail = MAIL.get_or_init(|| driver.mail().map(Mutex::new)).as_ref().map_err(|e| PyRuntimeError::new_err(e.clone()))?;
+    let mail = mail.lock().unwrap_or_else(|e| e.into_inner());
+    let mut host = vec![0i32; 5];
     let (mut it, mut chunk) = (0i64, first);
-    while it < max_iter {
+    let (mut sent, mut seen) = (0usize, 0usize);
+    while it < max_iter || seen < sent {
+        if it >= max_iter || sent - seen == 2 {
+            host = mail.wait(seen % 2, 5).map_err(PyRuntimeError::new_err)?;
+            seen += 1;
+            if host[3] != 0 {
+                break;
+            }
+            continue;
+        }
         for _ in 0..chunk.min(max_iter - it) {
             let (mut d_, mut cc, mut cvv, mut bx_, mut be, mut ac, mut co, mut st) = (d, c_, cv, bx, best, act, col, state);
             let (mut l_, mut h_, mut w_, mut nt, mut i_, mut k) = (l as i32, h as i32, w as i32, tiles as i32, it as i32, most);
@@ -347,10 +363,8 @@ fn relax_tiles(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64,
             launch(c, f[3], (1, 1), 1, stream, args!(st))?;
             it += 1;
         }
-        c.driver.read(host.as_mut_ptr() as *mut c_void, state, 20, stream).map_err(PyRuntimeError::new_err)?;
-        if host[3] != 0 {
-            break;
-        }
+        mail.post(sent % 2, state, 5, stream).map_err(PyRuntimeError::new_err)?;
+        sent += 1;
         chunk = more;
     }
     Ok(host[4] as i64)
@@ -399,13 +413,14 @@ fn costs_batch(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
                pairs: Vec<(i32, i32, i64, i64, i64, i64, u64)>, p: u64, occ_t: u64, occ_v: u64, o: u64, ov: u64,
                hist: u64, layer_cost: u64, owner_t: u64, owner_n: u64, tht: u64, z: u64, c_: u64, cv: u64, l: i32, h: i32,
                w: i32, hb: i32, wb: i32, pres: f32, via_cost: f32, hard: bool, i16: bool, stream: u64) -> PyResult<()> {
-    costs_words(host, words, dev, b, n_no, own, [(0, 0, 0); 2], pairs, p, occ_t, occ_v, o, ov, hist, layer_cost, owner_t, owner_n, tht, z, c_, cv,
+    costs_words(host, words, dev, b, n_no, own, [(0, 0, 0); 2], 0, pairs, p, occ_t, occ_v, o, ov, hist, layer_cost, owner_t, owner_n, tht, z, c_, cv,
                 l, h, w, hb, wb, pres, via_cost, hard, i16, stream)
 }
 
-/// costs_batch; lists: the footprints as tables for lists_out (kernels.cu) in the words, for tracks and for vias: (word, how many lists, cells).
+/// costs_batch; lists: the footprints as tables for lists_out (kernels.cu) in the words, for tracks and for vias: (word, how many lists, cells);
+/// zones: the word where the addresses of the zones start (kernels.cu zone_out), which then fills z; 0: z is there already.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn costs_words(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32, u64, i64, u64, i64)>, lists: [(i64, i32, i64); 2],
+fn costs_words(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32, u64, i64, u64, i64)>, lists: [(i64, i32, i64); 2], zones: i64,
                pairs: Vec<(i32, i32, i64, i64, i64, i64, u64)>, p: u64, occ_t: u64, occ_v: u64, o: u64, ov: u64,
                hist: u64, layer_cost: u64, owner_t: u64, owner_n: u64, tht: u64, z: u64, c_: u64, cv: u64, l: i32, h: i32,
                w: i32, hb: i32, wb: i32, pres: f32, via_cost: f32, hard: bool, i16: bool, stream: u64) -> PyResult<()> {
@@ -421,6 +436,10 @@ fn costs_words(host: u64, words: i64, dev: u64, b: i64, n_no: i64, own: Vec<(i32
             let mut job_ = job;
             foot_launch(c, f.own_out, n, stream, args!(idx, n, jb, occ, out, job_, planes, h_, w_, hb_, wb_))?;
         }
+    }
+    if zones > 0 {
+        let (mut t, mut zz) = (dev + 4 * zones as u64, z);
+        launch(c, f.zone_out, (cells, b as u32), 256, stream, args!(jb, t, zz, w_, hb_, wb_))?;
     }
     for ((at, mut n, total), mut occ, mut out, mut planes) in [(lists[0], occ_t, o, l), (lists[1], occ_v, ov, 1)] {
         let mut t = dev + 4 * at as u64;

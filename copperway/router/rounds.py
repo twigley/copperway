@@ -3,6 +3,7 @@ and the footprints of the nets in it and does the costs, the search, the footpri
 route.Router.route_batch one batch at a time. `fits` says which batches it can do; the router does the others itself. Nvidia only."""
 from __future__ import annotations
 
+import math
 import os
 import time
 
@@ -28,16 +29,22 @@ def core(r):
 
 
 def fits(r, batch) -> bool:
-    """The core can do this batch: no gap of a pair, no required width, no widening pass, and all terminals inside their windows."""
+    """The core can do this batch: no widening pass, and all terminals inside their windows."""
     for j in batch:
-        k = j["net"]
-        if k in r.gap or r.must[k] or j.get("fat") is not None:
+        if j.get("fat") is not None:
             return False
         i0, i1, j0, j1 = j["win"]
         for c in (j["src"], j["dst"]):
             if not len(c) or c[:, 1].min() < i0 or c[:, 1].max() >= i1 or c[:, 2].min() < j0 or c[:, 2].max() >= j1:
                 return False
     return True
+
+
+def _width(r, k: int) -> tuple:
+    """A required width of net k in cells, and the address of the map of where it does not hold: on the card, and as bits."""
+    if not r.must[k]:
+        return 0, 0, 0
+    return r.must[k], r._escape(k).data_ptr(), r._escape_bits(k).ctypes.data
 
 
 def _span(r, j) -> tuple:
@@ -55,15 +62,21 @@ def _maps_bytes(r, batches) -> int:
     L, most = r.g.L, 0
     for jobs, h, w in batches:
         B, up = len(jobs), lambda x: (x + 7) & ~7
-        most = max(most, 2 * up(4 * B * L * h * w) + 2 * up(4 * B * h * w) + 64 * B * (h + w) * L + B * ((h + 31) // 32) * ((w + 31) // 32) * (2 * L + 1))
+        most = max(most, 3 * up(4 * B * L * h * w) + 3 * up(4 * B * h * w) + 64 * B * (h + w) * L + B * ((h + 31) // 32) * ((w + 31) // 32) * (2 * L + 1))
     return most
 
 
 def run(r, pc, batches, pres: float, ask_first: bool, going) -> tuple[int, int]:
     """Routes `batches` ([jobs, height, width] each) in order until going() is false. Returns how many batches and how many paths."""
+    from . import route
     g, dev, t0 = r.g, r.dev, time.monotonic()
     todo = {id(j) for jobs, _, _ in batches for j in jobs}
     nets = list(dict.fromkeys(j["net"] for jobs, _, _ in batches for j in jobs))
+    for k in nets:  # (it grows: the path of a net's partner keeps it apart)
+        if k in r.gap and r.gap[k][0] not in nets:
+            nets.append(r.gap[k][0])
+    kept = {p for p, _ in r.gap.values()}  # nets whose paths the core needs
+    number, gaps = {k: n for n, k in enumerate(nets)}, {}
     cells, at, place, members = [], 0, {}, []
     rows, net_rows, kinds, kind_rows, tables, holes = [], [], {}, [], {}, []
 
@@ -72,14 +85,23 @@ def run(r, pc, batches, pres: float, ask_first: bool, going) -> tuple[int, int]:
         cells.append(np.asarray(c).reshape(-1, 3))
         at += len(cells[-1])
         return at - len(cells[-1]), len(cells[-1])
+
+    def gap(k):  # the partner, the offsets within the gap, their reach, and the cells where it does not hold
+        if k not in r.gap:
+            return -1, 0, 0, 0, 0
+        partner, R = r.gap[k]
+        if R not in gaps:
+            off = route._disk_offsets_np(R)
+            gaps[R] = *put(np.column_stack([np.zeros(len(off), int), off])), math.ceil(R)
+        return number[partner], *gaps[R], r._pair_pads(k).data_ptr()
     for n, k in enumerate(nets):
         off = r._holes(k)[0]
         if id(off) not in tables:
             tables[id(off)] = len(holes)
             holes.append(put(np.column_stack([np.zeros(len(off), int), off])))
         ci = int(g.net_cls[k])
-        net_rows.append((k, ci, r.seek[k], r.grow[ci], tables[id(off)], len(rows), len(r.by_net[k])))
-        for j in r.by_net[k]:
+        net_rows.append((k, ci, r.seek[k], r.grow[ci], tables[id(off)], len(rows), len(r.by_net.get(k, [])), *_width(r, k), *gap(k)))
+        for j in r.by_net.get(k, []):
             place[id(j)] = len(rows)
             members.append(j)
             has = j["path"] is not None
@@ -98,7 +120,8 @@ def run(r, pc, batches, pres: float, ask_first: bool, going) -> tuple[int, int]:
                     kinds[key] = len(kind_rows)
                     kind_rows.append((head.data_ptr(), int(length.max()), reach, *length.tolist()))
                 kind = kinds[key] | int(r._via_cells(j)) << 32
-            rows.append((n, *j["win"], *src, *dst, *old, bool(j.get("via_end")), *ft, *was, *vias, kind, level, *(_span(r, j) if has else (0, 0, 0, 0))))
+            path = put(j["path"]) if has and k in kept else (0, 0)
+            rows.append((n, *j["win"], *src, *dst, *old, bool(j.get("via_end")), *ft, *was, *vias, kind, level, *(_span(r, j) if has else (0, 0, 0, 0)), *path))
     if r._tht32 is None:
         r._tht32 = np.ascontiguousarray(r.tht_np, np.int32)
     lc = g.layer_cost.float().contiguous()

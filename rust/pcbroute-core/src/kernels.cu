@@ -676,6 +676,15 @@ extern "C" __global__ void lists_out(const long long *lists, int n, const int *j
     O[(((long long)b * planes + l) * Hb + i) * Wb + j] = __fsub_rn(occ[f], 1.0f);
 }
 
+// The part of a board map that each job sees: Z (B, Hb, Wb) from zones[b] (H, W), 0 where a job has none.
+extern "C" __global__ void zone_out(const int *jobs, const unsigned char *const *zones, unsigned char *Z, int W, int Hb, int Wb) {
+    const long long c = (long long)blockIdx.x * blockDim.x + threadIdx.x, b = blockIdx.y;
+    if (c >= (long long)Hb * Wb) return;
+    const int *jb = jobs + b * 10;
+    const int i = (int)(c / Wb), j = (int)(c % Wb);
+    Z[b * Hb * Wb + c] = zones[b] && i < jb[2] && j < jb[3] ? zones[b][(long long)(jb[0] + i) * W + jb[1] + j] : 0;
+}
+
 // A differential pair with a gap: the other half is one more net near each cell `at` (n rows: layer, row, column in the window of job b) of
 // its path, at the m offsets `off`, but not on `free` (H, W: beside the pads of the pair). pair_grow first puts the counts, grown by d cells, in P.
 // pair_near reads P and writes O, so a cell counts once.

@@ -606,14 +606,18 @@ class Router:
             z = self._zone[k] = widen(z, math.ceil(max(w, NECK_REACH) / g.pitch))
         return z
 
-    def _in_escape(self, k: int, P: np.ndarray) -> np.ndarray:
-        """Which of the cells P (n, 3) lie in _escape(k), without the card (one bit for each cell of the board is kept)."""
+    def _escape_bits(self, k: int) -> np.ndarray:
+        """_escape(k) off the card, one bit for each cell of the board."""
         z = self._escape(k)
         have = self._zone_bits.get(k)
         if have is None or have[0] is not z:
             have = self._zone_bits[k] = z, np.packbits(z.cpu().numpy())
+        return have[1]
+
+    def _in_escape(self, k: int, P: np.ndarray) -> np.ndarray:
+        """Which of the cells P (n, 3) lie in _escape(k), without the card (one bit for each cell of the board is kept)."""
         at = P[:, 1] * self.g.W + P[:, 2]
-        return (have[1][at >> 3] >> (7 - (at & 7)) & 1).astype(bool)
+        return (self._escape_bits(k)[at >> 3] >> (7 - (at & 7)) & 1).astype(bool)
 
     def _levels(self, k: int, p: np.ndarray, wide=None) -> np.ndarray:
         """Per path cell: 0 only the neck width fits, 1 the normal width, 2 the net's own wider width (only where

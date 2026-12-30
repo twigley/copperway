@@ -11,7 +11,7 @@ use pyo3::types::PyBytes;
 use crate::{core, costs_words, foot_copies, foot_launch, foot_marks, near_vias, search_words, Core};
 
 const INF_BITS: i64 = 0x7f80_0000;
-const JOB: usize = 26;
+const JOB: usize = 28;
 const KIND: usize = 10;
 const CHUNK: i64 = 1 << 20; // cells of footprints in one piece of memory
 
@@ -41,9 +41,17 @@ fn meet(a: &[i32; 4], b: &[i32; 4]) -> bool { a[0] <= b[1] && b[0] <= a[1] && a[
 struct Job {
     net: usize, win: [i32; 4], src: (usize, usize), dst: (usize, usize), old: (usize, usize), via_end: bool, blocked: Option<(usize, usize)>,
     kind: usize, via_cells: i32, owner_v: i64, vias: Vec<Cell>, foot: Option<Foot>,
+    path: Vec<Cell>, // (only of a net whose pair keeps a gap)
 }
 
-struct Net { id: i32, cls: i32, seek: i32, grow: i32, hole: usize, jobs: (usize, usize) }
+struct Net {
+    id: i32, cls: i32, seek: i32, grow: i32, hole: usize, jobs: (usize, usize),
+    /// A required width: its cells, and the map of where it does not hold, on the card (H, W) and as bits here (the first cell is the top bit).
+    must: i32, zone: i64, zone_bits: u64,
+    /// The gap of a pair: the other net (-1: none), the table of offsets, how far it reaches, the map of where it does not hold.
+    partner: i64, gap: (usize, usize), far: i32, free: u64,
+}
+const NET: usize = 15;
 
 /// Offsets of a footprint: address of the table, its longest list, how far it reaches, the lengths of its 7 lists.
 struct Kind { head: u64, longest: i64, reach: i32, n: [i64; 7] }
@@ -103,8 +111,8 @@ impl Arena {
 
 /// jobs (n, JOB) int64: net, window, start and length in `cells` of src, dst and the path of now (0: none that limits the search), via_end,
 /// footprint (address and length for tracks, for vias; -1: no path), blocked (start, length; -1: none), vias (start, length), kind, via cells,
-/// address of the via map, span of the footprint (4). The connections of a net are side by side, in the order of the router.
-/// nets (n, 7) int64: id, class, seek, grow, table of holes, first job, how many. kinds (n, KIND). holes: (start, length) in `cells` for each table.
+/// address of the via map, span of the footprint (4), whole path (start, length; only of a net with a partner). The connections of a net are side by side, in the order of the router.
+/// nets (n, NET) int64: id, class, seek, grow, table of holes, first job, how many, then as in Net. A net and its partner are both there. kinds (n, KIND). holes: (start, length) in `cells` for each table.
 /// batches: Hb, Wb, how many jobs, the jobs, for each. going(): false ends the work before the next batch (not asked for the first one).
 /// Returns the batches done, a row (job, state, path cells, vias, tracks and vias of the footprint with their addresses, near vias) for each job
 /// of them, the cells of these lists, and (passes, cells searched, searches, seconds for costs, search, footprints).
@@ -124,12 +132,16 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
             net: r[0] as usize, win: [r[1] as i32, r[2] as i32, r[3] as i32, r[4] as i32], src: at(5), dst: at(7), old: at(9), via_end: r[11] != 0,
             foot: (r[13] >= 0).then_some(Foot { t: r[12] as u64, nt: r[13], v: r[14] as u64, nv: r[15], span: [r[22] as i32, r[23] as i32, r[24] as i32, r[25] as i32] }),
             blocked: (r[17] >= 0).then_some(at(16)), vias: cells[r[18] as usize..(r[18] + r[19]) as usize].to_vec(),
+            path: cells[r[26] as usize..(r[26] + r[27]) as usize].to_vec(),
             kind: (r[20] & 0xffff_ffff) as usize, via_cells: (r[20] >> 32) as i32, owner_v: r[21],
         }
     }).collect();
-    let nets: Vec<Net> = i64s(nets).chunks_exact(7).map(|r| Net {
+    let nets: Vec<Net> = i64s(nets).chunks_exact(NET).map(|r| Net {
         id: r[0] as i32, cls: r[1] as i32, seek: r[2] as i32, grow: r[3] as i32, hole: r[4] as usize, jobs: (r[5] as usize, (r[5] + r[6]) as usize),
+        must: r[7] as i32, zone: r[8], zone_bits: r[9] as u64, partner: r[10], gap: (r[11] as usize, r[12] as usize), far: r[13] as i32, free: r[14] as u64,
     }).collect();
+    let mut is_partner = vec![false; nets.len()];
+    nets.iter().filter(|k| k.partner >= 0).for_each(|k| is_partner[k.partner as usize] = true);
     let kinds: Vec<Kind> = i64s(kinds).chunks_exact(KIND).map(|r| Kind {
         head: r[0] as u64, longest: r[1], reach: r[2] as i32, n: r[3..10].try_into().unwrap(),
     }).collect();
@@ -172,9 +184,33 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
             for &(_, x) in &live {
                 host.extend([jobs[x].owner_v as i32, (jobs[x].owner_v >> 32) as i32]);
             }
-            for &(_, x) in &live {
+            let mut pairs = Vec::new(); // (the job, its d, the cells of the other half in reach)
+            for (q, &(_, x)) in live.iter().enumerate() {
                 let (j, k) = (&jobs[x], &nets[jobs[x].net]);
-                host.extend([j.win[0], j.win[2], j.win[1] - j.win[0], j.win[3] - j.win[2], k.id, k.cls, k.seek, k.grow, 0, k.grow + j.via_cells]);
+                let mut grow = k.grow;
+                if k.partner >= 0 {
+                    let ([i0, i1, j0, j1], far, (a, z)) = (j.win, k.far, nets[k.partner as usize].jobs);
+                    let there: Vec<Cell> = jobs[a..z].iter().flat_map(|o| o.path.iter())
+                        .filter(|v| v[1] >= i0 - far && v[1] < i1 + far && v[2] >= j0 - far && v[2] < j1 + far).map(|v| [v[0], v[1] - i0, v[2] - j0]).collect();
+                    if !there.is_empty() {
+                        pairs.push((q, grow, there, k));
+                        grow = 0; // (pair_grow has done it)
+                    }
+                }
+                host.extend([j.win[0], j.win[2], j.win[1] - j.win[0], j.win[3] - j.win[2], k.id, k.cls, k.seek, grow, k.must, k.grow + j.via_cells]);
+            }
+            let pairs: Vec<_> = pairs.into_iter().map(|(q, d, there, k)| {
+                let at = host.len() as i64;
+                host.extend(there.iter().flatten());
+                let off = host.len() as i64;
+                host.extend(cells[k.gap.0..k.gap.0 + k.gap.1].iter().flat_map(|o| [o[1], o[2]]));
+                (q as i32, d, at, there.len() as i64, off, k.gap.1 as i64, k.free)
+            }).collect();
+            let mut zones = 0;
+            if live.iter().any(|&(_, x)| nets[jobs[x].net].must > 0) {
+                host.resize(host.len().next_multiple_of(2), 0);
+                zones = host.len() as i64;
+                host.extend(live.iter().map(|&(_, x)| nets[jobs[x].net].zone).flat_map(|z| [z as i32, (z >> 32) as i32]));
             }
             let mut lists = Vec::new();
             for (h, &(a, m)) in holes.iter().enumerate() {
@@ -205,18 +241,20 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
             let maxlen = 8 * (hb + wb) * l;
             let columns = bn * ((hb + 31) / 32) * ((wb + 31) / 32);
             let (big, flat) = ((4 * bn * l * hw + 7) & !7, (4 * bn * hw + 7) & !7);
-            let need = 2 * big + 2 * flat + 8 * bn * maxlen + columns * (2 * l + 1);
+            let need = 3 * big + 3 * flat + 8 * bn * maxlen + columns * (2 * l + 1);
             if need > b.maps_bytes {
                 return Err(err(format!("route_batches: a batch needs {need} bytes, room for {}", b.maps_bytes)));
             }
             let (cc, o) = (b.maps, b.maps + big as u64); // the search uses the room of o again
             let (cv, ov) = (o + big as u64, o + (big + flat) as u64);
-            let walks = ov + flat as u64;
+            let near_pair = ov + flat as u64;
+            let zone = near_pair + big as u64;
+            let walks = zone + flat as u64;
             let flags = walks + 8 * (bn * maxlen) as u64;
             let words = host.len() as i64;
             let dev = desk(words)?;
-            costs_words(host.as_ptr() as u64, words, dev, bn, 0, vec![], feet, vec![], 0, b.occ_t, b.occ_v, o, ov, b.hist, b.layer_cost, b.owner_t, b.owner_n,
-                        b.tht, 0, cc, cv, b.l, b.h, b.w, hb as i32, wb as i32, b.pres, b.via_cost, false, b.i16, b.stream)?;
+            costs_words(host.as_ptr() as u64, words, dev, bn, 0, vec![], feet, zones, pairs, near_pair, b.occ_t, b.occ_v, o, ov, b.hist, b.layer_cost, b.owner_t, b.owner_n,
+                        b.tht, if zones > 0 { zone } else { 0 }, cc, cv, b.l, b.h, b.w, hb as i32, wb as i32, b.pres, b.via_cost, false, b.i16, b.stream)?;
             near_vias(dev, bn, lists, hb as i32, wb as i32, cv, b.stream)?;
             let t1 = Instant::now();
             spent[0] += (t1 - t0).as_secs_f64();
@@ -312,8 +350,11 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
                 .filter(|f| moved.iter().any(|(n, s)| *n == k && meet(s, &f.span))).collect()).collect()
         };
         count(c, &b, b.desk, &lists(&jobs), -1.0)?;
-        for (&x, v) in batch.iter().zip(vias) {
+        for (p, (&x, v)) in batch.iter().zip(vias).enumerate() {
             (jobs[x].foot, jobs[x].vias) = (None, v);
+            if is_partner[jobs[x].net] {
+                jobs[x].path = found[p].clone().unwrap_or_default();
+            }
         }
         let mut made = vec![];
         let mut first = 0;
@@ -329,7 +370,13 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
             for &(p, cap, _) in &group[first..last] {
                 let j = &jobs[batch[p]];
                 let (k, net, from) = (&kinds[j.kind], &nets[j.net], host.len() as i64);
-                host.extend(found[p].as_ref().unwrap().iter().flat_map(|v| [v[0], v[1], v[2], 0]));
+                host.extend(found[p].as_ref().unwrap().iter().flat_map(|v| {
+                    // a required width: wide everywhere but in the zone
+                    let at = v[1] as usize * b.w as usize + v[2] as usize;
+                    // SAFETY: Python keeps the bits of H x W cells for the time of the call
+                    let wide = net.must > 0 && unsafe { *(net.zone_bits as *const u8).add(at >> 3) } >> (7 - (at & 7)) & 1 == 0;
+                    [v[0], v[1], v[2], wide as i32]
+                }));
                 host.extend(j.vias.iter().flat_map(|v| [v[0], v[1], v[2], 2]));
                 let owner = b.owner_t + (net.cls as i64 * l * plane * owner_size) as u64;
                 list.push((from, (host.len() as i64 - from) / 4, k.head, k.longest, owner, net.id, to + 8 * used as u64, cap));
