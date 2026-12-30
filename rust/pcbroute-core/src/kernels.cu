@@ -441,7 +441,7 @@ extern "C" __global__ void foot_wipe(const long long *idx, const int *n, long lo
 
 #ifndef AFTER_LOADS  // Nvidia only: nobody has tried the tiles on an AMD card
 // ---- The search in tiles. A tile is TILE x TILE cells of one layer of one job. In a pass, each active tile is copied to shared memory
-// (fast) with a border of one cell, relaxed there with the 8 scans for up to `most` rounds, and written back. It makes the tiles beside
+// (fast) with a border of one cell, relaxed there with the 8 scans, four at a time, for up to `most` rounds, and written back. It makes the tiles beside
 // it active when a cell on that side went down. Tiles where nothing changes cost nothing. The end is a fixed point, so the distance of
 // the best target is the lowest one, whatever the order of the tiles.
 // The tiles are numbered by job, layer, row, column. act: 2 x NT flags, pass `it` reads act[it & 1] and sets the other. The first pass
@@ -455,6 +455,10 @@ __device__ __forceinline__ float to_go(const float *bx, int y, int x) {
     const float a = fmaxf(fmaxf(bx[0] - y, y - bx[1]), 0.0f), b = fmaxf(fmaxf(bx[2] - x, x - bx[3]), 0.0f);
     return bx[4] * 0.99999f * (fmaxf(a, b) + 0.41421354f * fminf(a, b));
 }
+
+// The best distance with a little room for rounding: a cell on a path as good as the best one always gets its distance. So the walk back finds
+// the same path, whatever the order of the work.
+__device__ __forceinline__ float room_for(float best) { return best * 1.00003f; }
 
 #define AT(B, y, x) B[((y) + 1) * (TILE + 2) + (x) + 1]
 
@@ -484,22 +488,22 @@ __device__ __forceinline__ int tile_scan(float *S, const float *C, const float *
     return chg;
 }
 
-// One block of TILE threads for each tile.
+// One block of 4 x TILE threads for each tile.
 extern "C" __global__ void tile_relax(float *D, const float *C, const float *box, const float *best, unsigned char *act,
                                       unsigned char *col, int *state, int L, int H, int W, int NT, int it, int most) {
-    __shared__ float S[(TILE + 2) * (TILE + 2)], Cs[(TILE + 2) * (TILE + 2)];
-    const int t = blockIdx.x, me = threadIdx.x;
+    __shared__ float S[(TILE + 2) * (TILE + 2)], Cs[(TILE + 2) * (TILE + 2)], was[TILE * TILE];
+    const int t = blockIdx.x, me = threadIdx.x, lane = me % TILE, team = me / TILE;
     unsigned char *now = act + (long long)(it & 1) * NT, *next = act + (long long)((it + 1) & 1) * NT;
     if (state[3] || (it > 0 && !now[t])) return;
     const int TH = (H + TILE - 1) / TILE, TW = (W + TILE - 1) / TILE;
     const int tx = t % TW, ty = t / TW % TH, plane = t / TW / TH, b = plane / L, y0 = ty * TILE, x0 = tx * TILE;
     float *Dp = D + (long long)plane * H * W;
     const float *Cp = C + (long long)plane * H * W, *bx = box + 6 * b;
-    const float bst = best[b];
+    const float bst = room_for(best[b]);
     __syncthreads();  // (every thread has read `now`)
     if (me == 0) now[t] = 0;
     int some = 0;
-    for (int k = me; k < (TILE + 2) * (TILE + 2); k += TILE) {
+    for (int k = me; k < (TILE + 2) * (TILE + 2); k += blockDim.x) {
         const int y = y0 + k / (TILE + 2) - 1, x = x0 + k % (TILE + 2) - 1;
         const bool ok = y >= 0 && y < H && x >= 0 && x < W;
         S[k] = ok ? Dp[y * W + x] : INF;
@@ -507,35 +511,28 @@ extern "C" __global__ void tile_relax(float *D, const float *C, const float *box
         some |= S[k] < INF;
     }
     if (!__syncthreads_or(some)) return;
+    for (int k = me; k < TILE * TILE; k += blockDim.x) was[k] = AT(S, k / TILE, k % TILE);
+    __syncthreads();
     int left = 0;
     for (int k = 0; k < most; ++k) {
-        int chg = tile_scan<0, 1>(S, Cs, bx, bst, y0, x0, me);
+        // four scans at the same time. One can undo a gain of another in a cell that both improve, but then there is one more round: the
+        // scans end with a round in which no cell gets better
+        int chg = team == 0 ? tile_scan<0, 1>(S, Cs, bx, bst, y0, x0, lane) : team == 1 ? tile_scan<0, -1>(S, Cs, bx, bst, y0, x0, lane)
+            : team == 2 ? tile_scan<1, 0>(S, Cs, bx, bst, y0, x0, lane) : tile_scan<-1, 0>(S, Cs, bx, bst, y0, x0, lane);
         __syncthreads();
-        chg |= tile_scan<0, -1>(S, Cs, bx, bst, y0, x0, me);
-        __syncthreads();
-        chg |= tile_scan<1, 0>(S, Cs, bx, bst, y0, x0, me);
-        __syncthreads();
-        chg |= tile_scan<-1, 0>(S, Cs, bx, bst, y0, x0, me);
-        __syncthreads();
-        chg |= tile_scan<1, 1>(S, Cs, bx, bst, y0, x0, me);
-        __syncthreads();
-        chg |= tile_scan<1, -1>(S, Cs, bx, bst, y0, x0, me);
-        __syncthreads();
-        chg |= tile_scan<-1, 1>(S, Cs, bx, bst, y0, x0, me);
-        __syncthreads();
-        chg |= tile_scan<-1, -1>(S, Cs, bx, bst, y0, x0, me);
+        chg |= team == 0 ? tile_scan<1, 1>(S, Cs, bx, bst, y0, x0, lane) : team == 1 ? tile_scan<1, -1>(S, Cs, bx, bst, y0, x0, lane)
+            : team == 2 ? tile_scan<-1, 1>(S, Cs, bx, bst, y0, x0, lane) : tile_scan<-1, -1>(S, Cs, bx, bst, y0, x0, lane);
         left = __syncthreads_or(chg);
         if (!left) break;
     }
     int side = 0;  // 1 up, 2 down, 4 left, 8 right, 16 any. In the first pass a source counts as a change: its neighbours must see it
-    for (int y = 0; y < TILE; ++y) {
-        const int yy = y0 + y, xx = x0 + me;
+    for (int k = me; k < TILE * TILE; k += blockDim.x) {
+        const int y = k / TILE, x = k % TILE, yy = y0 + y, xx = x0 + x;
         if (yy >= H || xx >= W) continue;
-        const float v = AT(S, y, me);
-        float *p = Dp + yy * W + xx;
-        if (v < *p) *p = v;
+        const float v = AT(S, y, x);
+        if (v < was[k]) Dp[yy * W + xx] = v;
         else if (!(it == 0 && v == 0.0f)) continue;
-        side |= 16 | (y == 0 ? 1 : 0) | (y == TILE - 1 ? 2 : 0) | (me == 0 ? 4 : 0) | (me == TILE - 1 ? 8 : 0);
+        side |= 16 | (y == 0 ? 1 : 0) | (y == TILE - 1 ? 2 : 0) | (x == 0 ? 4 : 0) | (x == TILE - 1 ? 8 : 0);
     }
     if (side & 16) {
         col[(b * TH + ty) * TW + tx] = 1;
@@ -555,7 +552,6 @@ extern "C" __global__ void tile_relax(float *D, const float *C, const float *box
         if (state[0] == 0) state[0] = 1;
     }
 }
-
 // Through vias where a tile went down. One block of 256 threads for each job, tile row and tile column.
 extern "C" __global__ void tile_via(float *D, const float *CV, const float *box, const float *best, unsigned char *act,
                                     unsigned char *col, int *state, int L, int H, int W, int NT, int it) {
@@ -577,7 +573,7 @@ extern "C" __global__ void tile_via(float *D, const float *CV, const float *box,
         float m = INF;
         for (int l = 0; l < L; ++l) m = fminf(m, Dp[l * HW + o]);
         m = __fadd_rn(m, cv);
-        if (!(m + to_go(bx, y, x) < best[b])) continue;
+        if (!(m + to_go(bx, y, x) < room_for(best[b]))) continue;
         for (int l = 0; l < L; ++l)
             if (m < Dp[l * HW + o]) {
                 Dp[l * HW + o] = m;

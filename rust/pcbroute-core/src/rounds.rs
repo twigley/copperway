@@ -466,7 +466,7 @@ pub fn route_batches(py: Python<'_>, b: Board, jobs: &[u8], nets: &[u8], kinds: 
             spent[0] += (t1 - t0).as_secs_f64();
             let limit = 4 * (hb + wb) * l;
             let (took, words) = search_words(0, r.send.len() as i64, dev_search, o, cc, cv, flags, walks, bn, l, hb, wb, r.t as i64,
-                                             r.n_src, r.n_old, 2, 8, 4, limit, maxlen, b.tie, b.stream, &mut meanwhile)?;
+                                             r.n_src, r.n_old, 2, 8, 2, limit, maxlen, b.tie, b.stream, &mut meanwhile)?;
             waited = true; // (search_words reads the paths)
             let settled = took < limit && !end.is_some_and(|e| Instant::now() > e);
             passes += took;

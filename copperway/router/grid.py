@@ -781,7 +781,7 @@ def _search_core(C, CV, jobs, srcs, dsts, max_iter: int):
     D, out = torch.empty((B, L, H, W), device=dev), torch.empty((B, maxlen), dtype=torch.int64, device=dev)
     flags = torch.empty(B * ((H + 31) // 32) * ((W + 31) // 32) * (2 * L + 1), dtype=torch.uint8, device=dev)
     rounds, head, cells = pc.search_tiles(host.ctypes.data, len(host), card.data_ptr(), D.data_ptr(), C.data_ptr(), CV.data_ptr(), flags.data_ptr(),
-                                          out.data_ptr(), B, L, H, W, T, ns, no, 2, 8, 4, max_iter, maxlen, float(TIE),
+                                          out.data_ptr(), B, L, H, W, T, ns, no, 2, 8, 2, max_iter, maxlen, float(TIE),
                                           torch.cuda.current_stream().cuda_stream)
     settled = rounds < max_iter and not (DEADLINE is not None and time.monotonic() > DEADLINE)
     STATS["relax_iters"] += rounds

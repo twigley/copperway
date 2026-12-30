@@ -371,7 +371,7 @@ fn relax_words(d: u64, c_: u64, cv: u64, bx: u64, best: u64, act: u64, col: u64,
         for _ in 0..chunk.min(max_iter - it) {
             let (mut d_, mut cc, mut cvv, mut bx_, mut be, mut ac, mut co, mut st) = (d, c_, cv, bx, best, act, col, state);
             let (mut l_, mut h_, mut w_, mut nt, mut i_, mut k) = (l as i32, h as i32, w as i32, tiles as i32, it as i32, most);
-            launch(c, f[0], (tiles as u32, 1), 32, stream, args!(d_, cc, bx_, be, ac, co, st, l_, h_, w_, nt, i_, k))?;
+            launch(c, f[0], (tiles as u32, 1), 128, stream, args!(d_, cc, bx_, be, ac, co, st, l_, h_, w_, nt, i_, k))?;
             if l > 1 {
                 launch(c, f[1], (columns as u32, 1), 256, stream, args!(d_, cvv, bx_, be, ac, co, st, l_, h_, w_, nt, i_))?;
             }
