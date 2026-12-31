@@ -33,7 +33,30 @@ On WSL2, Linux or a Mac, or if you want to use a graphics card, see the [install
 ## What works, and what doesn't yet
 
 <!-- BENCHMARK-START -->
-BENCHMARK_PLACEHOLDER
+This is an early version, so read this part before you trust a result.
+
+**Small and mid-size boards work well.** On 2026-12-31 we routed 81 real open-source boards with fewer than 400 connections, three times each.
+Between 59 and 61 of them came out fully connected, and 54 to 56 of those had no routing errors either. A typical board took 16 seconds. That
+was with the designer's own placement, on a laptop with an Nvidia RTX 3070. The [benchmark](docs/design/BENCHMARK_2026-12-31.md) has the rest,
+including where it still falls short.
+
+**You don't need an Nvidia card, but it's slower without one.** On 2026-12-22, a laptop with an Intel Core Ultra 7 258V and no Nvidia card connected three
+small boards completely: 8 connections in 10 s, 20 in 11 s, and 125 in 121 s. The very first run took 16 s longer while the router got
+ready. We haven't timed a board of 400 connections that way. Time grows faster than the number of connections, so expect several minutes for a
+big one. To get the full speed from an Nvidia card you currently have to
+[build one small part yourself](docs/INSTALL.md#build-the-search-core-for-an-nvidia-card).
+
+**Big boards often stay unfinished.** On 2026-12-23, 77 of our 135 test boards of all sizes were fully connected, but only 11 of the 36 with more
+than 500 connections. The router has improved since then, but we haven't measured the big ones again as a set. For large BGA chips, FPGAs and
+SoCs, expect to route a good deal by hand.
+
+**Placing parts from a bare schematic is the weak spot.** On 2026-12-21 and 2026-12-22, 8 of 28 runs and 7 of 28 runs that started from a
+schematic ended fully connected. The more you place yourself, the better it goes. Start with the main chips, the connectors, and anything on the edge.
+
+**Leave the hard stuff to a person:** RF, fast memory, high-speed serial buses and high-current power stages.
+
+**KiCad 10 only.** Older boards are upgraded on a copy. We've done full runs in WSL2 and on native Windows on one laptop. An AMD card (Radeon RX
+6700 XT) passed a short test on native Linux with small boards. Nobody has done a full run on a Mac.
 <!-- BENCHMARK-END -->
 
 ### What the result words mean

@@ -34,8 +34,8 @@ a fab. It has a web page on your PC (nothing is uploaded) and a command line.
 
 ## What works well
 
-- Small and mid-size boards with 2 or 4 copper layers and up to about 400 connections. On 2026-12-23, 54 of 78 such
-  boards were fully connected, in a median of about 57 s (Nvidia RTX 3070 Laptop GPU, in WSL2).
+- Small and mid-size boards with 2 or 4 copper layers and up to about 400 connections. On 2026-12-31, 59 to 61 of
+  81 boards with fewer than 400 connections were fully connected, in a median of about 16 s (Nvidia RTX 3070 Laptop GPU, in WSL2).
 - Windows install without git, WSL, Python or administrator rights: double-click `Start-copperway`. It checks the PC
   before it downloads. A full install took 168 s on 2026-12-22.
 - No Nvidia GPU needed. On 2026-12-22, on an Intel laptop with no Nvidia GPU, 8, 20 and 125 connections took 10, 11 and
