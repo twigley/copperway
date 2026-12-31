@@ -137,7 +137,8 @@ NUDGE_MAX = 8  # a stalled negotiation with at most this many conflicts left get
 FOOT_CORE = os.environ.get("COPPERWAY_FOOT", "1") != "0"  # footprints in the compiled core (_foot_core)
 TRACE = None  # optional callable(stage, router): per-round snapshots for the demo animation (docs/demo)
 RIP_LIMIT = 3  # legalisation: how often one connection may be ripped for another
-ROUND_CUT = 0.9  # share of the budget after which a negotiation round stops between two batches (it ends at 0.8 between rounds)
+NEGOTIATE = float(os.environ.get("COPPERWAY_NEGOTIATE", "0.8"))  # share of the budget for the negotiation: the steps after it get the rest (#93)
+ROUND_CUT = 0.9  # share of the budget after which a negotiation round stops between two batches (it ends at NEGOTIATE between rounds)
 RETRY_BEFORE = 0.5  # share of the budget after which no new negotiation starts on what is left unrouted
 LAST_TRY = 0.05  # share of the budget that the last try of the open connections may take (_last_try)
 SPARE = True  # use the time that is left at the end for more tries of the open connections (_spare_time)
@@ -2165,7 +2166,7 @@ class Router:
                 if best is None or len(bad) + len(failed) < best:
                     best, best_at = len(bad) + len(failed), it
                     snap = {id(j): j["path"] for j in self.jobs}
-                timed_out = time.monotonic() - t0 > budget_s * 0.8 or stop.requested() or self.oom
+                timed_out = time.monotonic() - t0 > budget_s * NEGOTIATE or stop.requested() or self.oom
                 if (not bad and not grown) or timed_out:
                     break
                 # stalled: no new best for max(100, twice the rounds the best took). Progress comes in steps with
@@ -2198,7 +2199,7 @@ class Router:
                 j["path"] = None
             self._refresh({j["net"] for j in bad})
             # negotiation ended before its time: room for wider searches
-            roomy = time.monotonic() - t0 < budget_s * 0.8 and not stop.requested() and not self.oom
+            roomy = time.monotonic() - t0 < budget_s * NEGOTIATE and not stop.requested() and not self.oom
             self._legalise(sorted(bad, key=lambda q: len(q["src"]) + len(q["dst"])), pres, roomy, lambda: _late(t0, legal_s), say)
             # plane pads that tracks cut off: their repair tracks are negotiated with the rest (pico-ice: 9 of 19
             # unrouted when only tried once, after the improvement pass)
