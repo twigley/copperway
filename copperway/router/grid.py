@@ -290,7 +290,7 @@ class Grid:
                     forced.append(q)
             self.pad_cells.append(cells)
         from .escape import plan  # (it imports this module)
-        self.escapes = plan(self, built, forced)  # pad -> (layer, points, width); its connections start at the end
+        self.escapes = plan(self, built, forced, set(planes))  # pad -> (layer, points, width); its connections start at the end
         tht = np.full((H, W), FREE, np.int32)  # inside a plated through-hole pad: free layer change for its net
         for (sl, d, li, k), p in zip(inside_pad, board.pads):
             if sl is not None and k >= 0 and p.drill and len(li) == L:

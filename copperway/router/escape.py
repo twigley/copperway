@@ -10,10 +10,16 @@ escape is then the net's copper in every raster (like a pad), and the pin's conn
 
 Some pins stay shut: a part stands in front of them, or the escape of the next pin bends across. They get a second try
 when all others have theirs: the other bend, then inward, below the part (composermidicv's RP2040, mnt-reform2's).
+
+Balls of a ball grid (`_ball_ways`): the gap between two balls can have room for one track on its exact middle line only (ottercast-audio-v2:
+0.350 mm, the track with its clearances 0.347 mm). A ball that is shut gets a track along these lines to a place from which the grid goes on.
 """
 from __future__ import annotations
 
+import heapq
 import math
+import os
+import random
 from collections import defaultdict
 
 import numpy as np
@@ -24,6 +30,9 @@ from .grid import FREE, _claim, margin, pad_dist
 EPS = 1e-5  # mm; KiCad's DRC allows 0.5 um
 SQ2 = math.sqrt(2.0)
 SHUT_MM = 1.5  # a pin whose copper cannot get this far away, nor reach a place for a via, is shut
+BALLS = os.environ.get("COPPERWAY_BALLS", "0") != "0"  # ways out on the exact middle lines between the balls of a ball grid (#94)
+BALL_PADS = 36  # a part with at least this many pads on a square raster is a ball grid
+BALL_ORDERS = 4  # orders of the shut balls to try: a way takes the lines that another one needs
 TURNS = 4  # how often to plan the escapes of a board again for the pins that are still shut
 
 
@@ -58,8 +67,26 @@ def _poly_dist(pts, px, py):
     return d
 
 
-def plan(g, built, forced: list[int]) -> dict:
+def _raster(pads) -> tuple | None:
+    """(origin, first axis, second axis, pitch) of a ball grid: round or square SMD pads of one layer on a square raster. None: it is none."""
+    pads = [p for p in pads if not p.drill and not p.prims and len(p.layers) == 1 and max(p.w, p.h) < 1.1 * min(p.w, p.h)]
+    if len(pads) < BALL_PADS or len({p.layers for p in pads}) != 1:
+        return None
+    xy = np.array([(p.x, p.y) for p in pads])
+    d = np.hypot(*np.moveaxis(xy[:, None] - xy[None], -1, 0))
+    np.fill_diagonal(d, np.inf)
+    i, j = np.unravel_index(d.argmin(), d.shape)
+    pitch = float(np.median(d.min(1)))
+    u = (xy[j] - xy[i]) / d[i, j]
+    at = (xy - xy[i]) @ np.stack([u, (-u[1], u[0])], 1) / pitch
+    if np.abs(at - np.rint(at)).max() * pitch > 0.01 or min(np.ptp(np.rint(at), axis=0)) < 4:
+        return None
+    return xy[i] + np.rint(at).min(0) @ np.stack([u, (-u[1], u[0])]) * pitch, u, np.array((-u[1], u[0])), pitch
+
+
+def plan(g, built, forced: list[int], planes=()) -> dict:
     """Escapes for the forced pads that are elongated SMD pins of a routed net: {pad: (layer, points, width)}.
+    Then the ways out of shut balls (_ball_ways; planes: the names of the nets with a plane, whose balls need a via anyway).
     Sets those pads' cells to the escape's end cell and claims the escape in every raster of `built`."""
     b, r = g.board, g.board.rules
     w = r.neck
@@ -84,7 +111,9 @@ def plan(g, built, forced: list[int]) -> dict:
                 groups[(b.pads[q].fp, round(u[0], 2), round(u[1], 2))].append((q, u, mid))
         return groups
     wait: set[int] = set()  # pins that wait for the second try
-    if not (groups := group(forced)):
+    groups = group(forced)
+    grids = [(fp, x) for fp, qs in by_fp.items() if len(qs) >= BALL_PADS and (x := _raster([b.pads[q] for q in qs])) is not None] if BALLS else []
+    if not groups and not grids:
         return {}
     PX, PY = np.array([p.x for p in b.pads]), np.array([p.y for p in b.pads])
     far = max((a.mm for a in r.apart), default=0.0)  # (clearances between two groups of nets)
@@ -185,8 +214,9 @@ def plan(g, built, forced: list[int]) -> dict:
         l, pts, (i, j) = got
         net, c = b.pads[q].net, r.clr(b.pads[q].net)
         S0, S1 = np.concatenate([S0, pts[:-1]]), np.concatenate([S1, pts[1:]])
-        SL, SN, SC = np.append(SL, [l] * 3), np.append(SN, np.array([net] * 3, object)), np.append(SC, [c] * 3)
-        SW = np.append(SW, [w] * 3)
+        n = len(pts) - 1
+        SL, SN, SC = np.append(SL, [l] * n), np.append(SN, np.array([net] * n, object)), np.append(SC, [c] * n)
+        SW = np.append(SW, [w] * n)
         E, EL, EN, EC = np.concatenate([E, [pts[-1]]]), np.append(EL, l), np.append(EN, np.array([net], object)), np.append(EC, c)
         out[q] = (l, pts, w, (i, j))
 
@@ -230,6 +260,116 @@ def plan(g, built, forced: list[int]) -> dict:
         via = free(vias[-1][(slice(None), *box)]).all(0)
         return not (mine[0].any() or mine[-1].any() or mine[:, 0].any() or mine[:, -1].any() or (mine & via).any())
 
+    def ball_ways(fp, raster) -> None:
+        """Ways out on the exact middle lines for the shut balls of part fp: into `out`, the arrays and the raster."""
+        nonlocal S0, S1, SL, SN, SC, SW, E, EL, EN, EC
+        O, u, v, pitch = raster
+        used_nets = defaultdict(int)
+        for p in b.pads:
+            used_nets[p.net] += 1
+        mine = [q for q in by_fp[fp] if len(b.pads[q].layers) == 1 and b.pads[q].net in g.net_id and used_nets[b.pads[q].net] > 1
+                and b.pads[q].net not in planes and q not in out]
+        closed = [q for q in mine if shut(q, g.pad_cells[q])]
+        if not closed:
+            return
+        l = b.copper.index(b.pads[closed[0]].layers[0])
+        ij = {q: np.rint(np.array([(np.array((b.pads[q].x, b.pads[q].y)) - O) @ a for a in (u, v)]) / pitch).astype(int) for q in by_fp[fp]}
+        top = np.max(list(ij.values()), 0) + 1
+        spot = lambda n: O + ((n[0] - 0.5) * u + (n[1] - 0.5) * v) * pitch  # noqa: E731  (node (0, 0): outside the first ball)
+        free: dict = {}  # (net, node, node or ball) -> no pad and no kept copper too near
+
+        def clear_of_pads(net, a, e):
+            key = (net, *sorted((a, e)))
+            if key not in free:
+                P0 = spot(a)
+                P1 = np.array((b.pads[-1 - e[0]].x, b.pads[-1 - e[0]].y)) if len(e) == 1 else spot(e)
+                free[key] = seg_ok(P0, P1, net, l)
+            return free[key]
+
+        def landing(q, n):
+            """A cell beside node n from which the grid goes on, else None."""
+            k, on, A = g.net_id[b.pads[q].net], built[g.net_cls[g.net_id[b.pads[q].net]]][1], spot(n)
+            fi, fj = (A[1] - g.y0) / g.pitch, (A[0] - g.x0) / g.pitch
+            for i, j in sorted(((i, j) for i in (math.floor(fi), math.ceil(fi)) for j in (math.floor(fj), math.ceil(fj))),
+                               key=lambda c: math.hypot(c[0] - fi, c[1] - fj)):
+                if not (0 < i < g.H - 1 and 0 < j < g.W - 1):
+                    continue
+                o = on[l, i - 1:i + 2, j - 1:j + 2]
+                C = np.array((g.x0 + j * g.pitch, g.y0 + i * g.pitch))
+                if ((o == FREE) | (o == k)).all() and seg_ok(A, C, b.pads[q].net, l) and not shut(q, np.array([[l, i, j]])):
+                    return C, (i, j)
+            return None
+
+        def way(q, taken):
+            """The shortest way of ball q past the nodes in `taken`, as accept() takes it, and its nodes."""
+            p = b.pads[q]
+            a, c = map(int, ij[q])
+            seen, todo = {}, []
+            for n in ((a, c), (a + 1, c), (a, c + 1), (a + 1, c + 1)):
+                if n not in taken and clear_of_pads(p.net, n, (-1 - q,)):
+                    heapq.heappush(todo, (0.7, n, None))
+            while todo:
+                d, n, came = heapq.heappop(todo)
+                if n in seen:
+                    continue
+                seen[n] = came
+                if (end := landing(q, n)) is not None:
+                    nodes = []
+                    while n is not None:
+                        nodes.append(n)
+                        n = seen[n]
+                    pts = [np.array((p.x, p.y)), *map(spot, nodes[::-1]), end[0]]
+                    pts = [x for m, x in enumerate(pts) if m == 0 or math.dist(x, pts[m - 1]) > 1e-6]
+                    if all(seg_ok(x, y, p.net, l) for x, y in zip(pts, pts[1:])):
+                        return (l, [tuple(map(float, x)) for x in pts], end[1]), nodes
+                    return None
+                for m in ((n[0] + 1, n[1]), (n[0] - 1, n[1]), (n[0], n[1] + 1), (n[0], n[1] - 1)):
+                    if m not in seen and m not in taken and 0 <= m[0] <= top[0] and 0 <= m[1] <= top[1] and clear_of_pads(p.net, n, m):
+                        heapq.heappush(todo, (d + 1, m, n))
+            return None
+
+        def attempt_all(order) -> tuple:
+            taken, made, open_ = set(), [], [q for q in mine if q not in closed]
+            for q in order:
+                if not shut(q, g.pad_cells[q]) or (got := way(q, taken)) is None:  # (the way of a ball beside it can have opened it)
+                    continue
+                state, n = (S0, S1, SL, SN, SC, SW, E, EL, EN, EC), len(undo)
+                accept(q, got[0])
+                claim(q)
+                near = [o for o in open_ if _poly_dist(got[0][1], b.pads[o].x, b.pads[o].y) < SHUT_MM]
+                if any(shut(o, g.pad_cells[o]) for o in near):  # it shuts another one: not this way
+                    back(state, n, [q])
+                    continue
+                taken |= set(got[1])
+                made.append(q)
+            still = sum(shut(q, g.pad_cells[q]) for q in closed if q not in made)
+            return still, sum(len(out[q][1]) for q in made), made
+
+        def back(state, n, some):  # take the last escapes out again
+            nonlocal S0, S1, SL, SN, SC, SW, E, EL, EN, EC
+            for owner, sl, was in reversed(undo[n:]):
+                owner[sl] = was
+            del undo[n:]
+            for q in some:
+                del out[q]
+            S0, S1, SL, SN, SC, SW, E, EL, EN, EC = state
+        rng, results = random.Random(0), []
+        first = sorted(closed, key=lambda q: min(*ij[q], *(top - ij[q])))  # the ones near the edge first
+        orders = [first, first[::-1]] + [rng.sample(first, len(first)) for _ in range(BALL_ORDERS - 2)]
+        start = (S0, S1, SL, SN, SC, SW, E, EL, EN, EC), len(undo)
+        least = sum(way(q, set()) is None for q in closed)  # (these have no way on their own)
+        if least == len(closed):
+            return
+        for m, order in enumerate(orders):
+            still, length, made = attempt_all(order)
+            results.append((still, length, m))
+            if still <= least or m == len(orders) - 1 and still <= min(results)[0] and length <= min(results)[1]:
+                return  # (all that can open are open)
+            back(*start, made)
+            if m - min(results)[2] >= 3:
+                break
+        attempt_all(orders[min(results)[2]])
+
     def run() -> list[int]:
         """Plans all escapes, into `out`, the arrays and the raster. Returns the pins that are shut in the end."""
         groups = group(forced)
@@ -267,25 +407,29 @@ def plan(g, built, forced: list[int]) -> dict:
         return [q for q in sorted(pins) if axis(q) is not None
                 and shut(q, np.array([[out[q][0], *out[q][3]]]) if q in out else g.pad_cells[q])]
 
-    # Most boards need one turn. A pin that is still shut then counts from the start: one with room of its own keeps the
-    # others off its axis, and one that the later escapes shut in waits for the second try
-    pins = {q for fp in {fp for fp, _, _ in groups} for q in by_fp[fp]}
-    out, undo, wait, turns = {}, [], set(), []
+    out, undo = {}, []
     empty = S0, S1, SL, SN, SC, SW, E, EL, EN, EC
-    forced = list(forced)
-    for _ in range(TURNS):
-        bad = run()
-        turns.append((len(bad), len(turns), list(forced), set(wait)))
-        more = set(bad) - set(forced), set(bad) & set(forced) & set(out) - wait
-        if not bad or not any(more):
-            break
-        forced, wait = forced + sorted(more[0]), wait | more[1]
-        clear()
-    best = min(turns)
-    if best is not turns[-1] or not undo:
-        clear()
-        forced, wait = best[2:]
-        run()
+    pins = {q for fp in {fp for fp, _, _ in groups} for q in by_fp[fp]}
+    if groups:
+        # Most boards need one turn. A pin that is still shut then counts from the start: one with room of its own keeps the
+        # others off its axis, and one that the later escapes shut in waits for the second try
+        wait, turns = set(), []
+        forced = list(forced)
+        for _ in range(TURNS):
+            bad = run()
+            turns.append((len(bad), len(turns), list(forced), set(wait)))
+            more = set(bad) - set(forced), set(bad) & set(forced) & set(out) - wait
+            if not bad or not any(more):
+                break
+            forced, wait = forced + sorted(more[0]), wait | more[1]
+            clear()
+        best = min(turns)
+        if best is not turns[-1] or not undo:
+            clear()
+            forced, wait = best[2:]
+            run()
+    for fp, raster in grids:
+        ball_ways(fp, raster)
     for q, (l, _, _, (i, j)) in list(out.items()):
         k = g.net_id[b.pads[q].net]
         if built[g.net_cls[k]][1][l, i, j] == k:
