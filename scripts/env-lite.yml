@@ -9,4 +9,5 @@ dependencies:
 - scipy
 - pyyaml
 - pytest
-name: copperway
+# The old project name, on purpose: the setup scripts, the start file and existing installs all look for envs/pcbroute.
+name: pcbroute
