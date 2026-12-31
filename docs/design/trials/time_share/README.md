@@ -24,4 +24,8 @@ Status: **added** (2026-12-31). The negotiation ends at 60 % of the time and not
 - **The gain comes from one board.** `cm4-baseboard` had no time for [the tries at the end](../spare_time/README.md) before. Now it has 43 to 61 s in four of five runs, and then all connections or all but one are complete.
 - **The one run with 7 open connections** on this board did not reach these tries.
 - **`zynq-som-pinguz` and `ottercast-audio-v2` do not gain.** They had time for these tries before. On `zynq-som-pinguz` the tries now have about 93 s and not 34 s, but the board does not end better. Both are a little higher, inside their limits, and this can be chance.
-- We tested one new value (60 %) and four boards. Other boards or other limits of time can behave in another way.
+- We tested one new value (60 %) and one limit of time (300 s). Other limits can behave in another way.
+
+## A check on six other boards
+
+One order for each version, 300 s, the same card. No board changes: `buspirate5-rev10`, `fcd-0003-1s-xplorer64`, `hackrf-one` and `machdyne-sechzig-mx2` are complete in both versions, `moteus-r5` has 7 open connections and `twistedfields-rp2040-base` has 3. There are no routing errors.
