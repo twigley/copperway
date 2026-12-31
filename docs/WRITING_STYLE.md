@@ -1,41 +1,39 @@
 # Writing style
 
-Apply these rules to all prose in this repository: README files, guides, CLI help, error messages, code comments and
-commit messages. They apply to about 80 %: use them by default, and keep exact numbers, code, quotes and necessary
-technical terms. Never bend a sentence into something unclear to fit a rule.
+Write the way you'd explain it to someone sitting next to you: plain British English, no jargon you haven't explained,
+nothing dressed up. This applies to the README, the guides, command help, error messages, comments and commit messages.
 
-History documents (`docs/history/`) are records. Do not rewrite them. Fix only links and obvious errors.
+Until 2026-12-31 this project used Simplified Technical English (ASD-STE100). It kept the text clear, but it also made it
+stiff. Older design notes still read that way, and there's no need to rewrite them. Don't rewrite `docs/history/` either:
+those are records, so fix only links and obvious mistakes.
 
-## Rule 1: Simplified Technical English (ASD-STE100), about 80 %
+## How it should read
 
-- Write short sentences: up to about 20 words for instructions, 25 for descriptions.
-- Put one idea in each sentence. Put no more than 6 sentences in a paragraph.
-- Use the active voice. Use the present tense for instructions.
-- Write steps in the imperative: "Open the board", not "The board should be opened".
-- Put warnings first, before the step they apply to.
-- Use plain verbs: "use", not "utilize"; "start", not "initiate"; "show", not "demonstrate".
-- Do not use idioms, filler or marketing words ("simply", "just", "easily", "out of the box").
-- Keep the articles (a, an, the). Do not drop them to save words.
-- Use one word for one thing. Do not switch between synonyms.
+- Say the useful thing first. Skip the run-up.
+- Mix short and long sentences. A row of eight-word sentences is as tiring as one endless one.
+- Use "you" for the reader, and contractions where you'd say them out loud.
+- Give the reason along with the rule. People follow a step more reliably when they know what it's for.
+- Prefer a real number or example to an adjective.
+- Leave out marketing, padding, and closing lines that repeat the paragraph.
+- Use a list when the items really are a list. Otherwise write a paragraph.
 
-## Rule 2: Write for the reader
+## What has to stay exact
 
-- Match the depth and the jargon to the reader. The user guide is for a new PCB designer: explain each PCB term the
-  first time it appears.
-- Keep three kinds of text apart: overviews (what and why), tasks (step by step) and reference (tables and lists
-  of facts). Do not mix them in one section.
+- Commands, options, file names, numbers, dates and quoted messages.
+- How sure we are. "We tested this on two boards" must not turn into "this works".
+- Warnings. Put them before the step they're about, and make them easy to spot.
+- The words in the table below. A guide that says "trace" in one place and "track" in another leaves a beginner wondering
+  if they're different things.
 
-## Rule 3: Structure for scanning
+## Who you're writing for
 
-- Use clear headings. Use a bulleted list for a group of items and a numbered list for a sequence.
-- Give a working example or code block for each command a reader must run.
+The user guide is for someone designing their first few boards, so explain each PCB term the first time it comes up. Spell out
+an acronym on first use unless everybody knows it (USB and GPU are fine). The reference is for looking things up, so tables
+and terse entries are right there. Try not to mix the two in one section.
 
-## Rule 4: Stay consistent and accessible
-
-- Define an acronym on first use, unless everyone knows it (USB, GPU). Example: "design rule check (DRC)".
-- Use inclusive language.
-- Write descriptive link text: "the [install guide](INSTALL.md)", never "click here". Give every image alt text.
-- Update the docs in the same change as the code or product change.
+Number the steps when order matters, and give a command the reader can paste. Link text should say where it goes ("the
+[install guide](INSTALL.md)", never "click here"), and every image needs alt text. When you change the code, change the docs
+in the same commit.
 
 ## Project terms
 
@@ -56,35 +54,16 @@ Use one word for each thing.
 | place | to put the parts on the board (verb) | arrange, lay out |
 | frame | the board file with the outline and the parts you placed | template, skeleton |
 
-## Examples from this repository
+## Before and after
 
-Each pair shows the original text and the rewrite.
+Before: "Your input files are not changed. Open `best/board.kicad_pcb` in KiCad. If the pour looks empty, press **B** to refill
+it."
 
-**1. Long sentence, passive voice**
+After: "Open `best/board.kicad_pcb` in KiCad. If the pour looks empty, press **B** to refill it. Your original files haven't been
+touched."
 
-Before: "It stops when everything is routed, when it stops improving, or at the time ceiling (`--budget`, default 30
-minutes for the whole run), and it is a ceiling, not a duration: easy boards finish much earlier."
+Before: "The router stops in one of three cases: all nets are routed, the result stops improving, or the time limit is reached. Easy
+boards finish much sooner."
 
-After: "The router stops in one of three cases: all nets are routed, the result stops improving, or the time limit
-(`--budget`, default 30 minutes) is reached. Easy boards finish much sooner."
-
-**2. Filler and an idiom**
-
-Before: "Start generously: a board 20 % larger than you think you need is easier to route, and you can shrink it later."
-
-After: "Draw the outline about 20 % larger than you think you need. A larger board is easier to route. You can make it
-smaller later."
-
-**3. Steps hidden in a paragraph, warning last**
-
-Before: "Open the result in KiCad and press B to refill the zones if the pour looks empty, but your input files are
-never changed."
-
-After: "Your input files are not changed. Open `best/board.kicad_pcb` in KiCad. If the pour looks empty, press **B** to
-refill it."
-
-**4. Two terms for one thing**
-
-Before: "The trace is routed on the top layer; the copper tracks end at a via."
-
-After: "The router puts the track on the top layer. The track ends at a via."
+After: "The router stops when everything is routed, when it has stopped making progress, or when time runs out. On an easy board that
+can be long before the limit."

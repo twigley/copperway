@@ -54,7 +54,7 @@ a fab. It has a web page on your PC (nothing is uploaded) and a command line.
 - **No signature.** Windows can warn you when you start `Start-copperway`.
 - **KiCad 10 only.** Older files are upgraded on a copy.
 
-Read [what works and what does not](../../README.md#what-works-now-and-what-does-not) and the
+Read [what works and what does not](../../README.md#what-works-and-what-doesnt-yet) and the
 [limitations](../LIMITATIONS.md). Always check the result in KiCad before you order a board.
 
 ## What is new since the earlier commits

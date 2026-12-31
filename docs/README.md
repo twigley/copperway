@@ -1,17 +1,19 @@
 # Documentation index
 
-Status: current, 2026-12-11. Each document has one of three status words:
+Status: current, 2026-12-31.
 
-- **current**: describes the code as it is. Use it to run or change the tool.
-- **design note**: a decision, audit, plan, measurement or living list, accurate for its date. Details can have moved.
-  A note can say "plan" (not done) or "reference" (a snapshot).
-- **history**: a record of what we decided or measured. Do not use it to learn how to run the tool.
+Start with the first table below. Everything after it is background. The last column tells you how far to trust a page:
+
+- **current** describes the tool as it is now.
+- **design note** is a decision, plan or measurement that was right on its date. Details may have moved since.
+- **history** is a record. Don't use it to learn how to run anything.
 
 ## Use Copperway
 
 | Document | Content | Status |
 |---|---|---|
 | [README](../README.md) | What Copperway is, install, quick start, main options | current |
+| [How it works](HOW_IT_WORKS.md) | The whole system from schematic to finished board: the techniques, why we chose them, and what we tried and dropped | current |
 | [User guide](USER_GUIDE.md) | Step by step for a new PCB designer: prepare in KiCad, run, read the result, finish by hand, check before you order | current |
 | [Install](INSTALL.md) | Requirements, install, GPU support, other platforms | current |
 | [Reference](REFERENCE.md) | Commands, options, output files, `report.json`, fab minimums, troubleshooting | current |
@@ -120,7 +122,7 @@ Status: current, 2026-12-11. Each document has one of three status words:
 
 | Document | Content |
 |---|---|
-| [Writing style](WRITING_STYLE.md) | The rule for all text: Simplified Technical English to about 80 %, project terms, examples |
+| [Writing style](WRITING_STYLE.md) | How we write: plain British English, what has to stay exact, and the words we use for each thing |
 
 ## History (`history/`)
 

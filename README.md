@@ -1,103 +1,67 @@
 # Copperway
 
-Copperway turns a KiCad schematic and your floorplan into a placed and routed KiCad board. It uses its own GPU router
-and checks the result with KiCad's design rule check (DRC). It can also route a board that is already placed.
+Copperway routes KiCad boards. Give it a schematic and a board with your outline and key parts, and it places the rest, draws the
+tracks, and has KiCad check the result. If your board is already placed, it can do just the routing.
 
-**Who it is for.** Makers and designers of small and mid-size microcontroller and slow digital boards.
-You place the parts that matter (connectors, edge parts, key chips) and draw the outline in KiCad. Copperway places
-the other parts without moving yours and attempts to route each net. Check the report for connections to finish by hand.
+It's meant for makers and designers of small and mid-size boards: microcontrollers, sensors, slow digital logic, modest power. You put
+the connectors and the main chips where they need to go, and Copperway works around them. Sometimes a few connections are left for
+you to finish by hand, and the report tells you which.
 
-**What it is not for.** RF, fast memory, high-speed serial buses and high-current power stages. Read the
-[limitations](docs/LIMITATIONS.md) before you order a board.
+It isn't the right tool for RF, fast memory, high-speed serial links or high-current power stages. Have a look at the
+[limitations](docs/LIMITATIONS.md) before you order anything.
 
-New to PCB design? Start with the [user guide](docs/USER_GUIDE.md).
+New to PCB design? Start with the [user guide](docs/USER_GUIDE.md). Curious what happens under the bonnet? Read
+[how it works](docs/HOW_IT_WORKS.md).
 
 ## Install
 
-These steps are for Windows 10 or 11. You do not need WSL, git, a GPU or administrator rights.
+This is for Windows 10 or 11. You don't need WSL, git, a graphics card or administrator rights.
 
-1. Install [KiCad 10 for Windows](https://www.kicad.org/download/windows/). Keep the folder that the installer suggests.
+1. Install [KiCad 10 for Windows](https://www.kicad.org/download/windows/), in the folder the installer suggests.
 2. Download [Copperway as a ZIP file](https://github.com/twigley/copperway/archive/refs/heads/main.zip).
-3. Right-click the ZIP file and select **Extract All**. Open the new folder until you see `Start-copperway`.
-4. Double-click `Start-copperway`. If Windows shows a warning, read the
-   [install guide](docs/INSTALL.md#if-windows-shows-a-warning).
-5. Press Enter to start the setup. It downloads about 0.4 GB, once, and uses about 2.6 GB of disk space. It takes
-   about 3 to 10 minutes, depending on your internet connection.
+3. Right-click it, choose **Extract All**, and open folders until you see `Start-copperway`.
+4. Double-click `Start-copperway`. If Windows warns you about it, read [why it does that](docs/INSTALL.md#if-windows-shows-a-warning).
+5. Press Enter. It downloads about 0.4 GB, takes up about 2.6 GB, and needs 3 to 10 minutes depending on your connection.
 
-Your browser then opens the Copperway page. A **Copperway** icon on your Desktop opens it the next time.
+Your browser then opens the Copperway page, and next time there's a **Copperway** icon on your Desktop.
 
-**Status:** a full install into an empty folder worked on the developer's Windows 11 laptop (2026-12-22). Nobody
-outside the project has installed it on a clean PC yet. If you are the first, the
-[feedback form](docs/release/FEEDBACK.md) is for you.
+A full install into an empty folder has worked on the developer's own Windows 11 laptop (2026-12-22). As far as we know, nobody has
+tried it on a clean PC yet. If you're the first, we'd love to hear how it went: there's a [feedback form](docs/release/FEEDBACK.md).
 
-Do you use WSL2, Linux or macOS, or do you want to use a GPU? Read the [install guide](docs/INSTALL.md).
+On WSL2, Linux or a Mac, or if you want to use a graphics card, see the [install guide](docs/INSTALL.md).
 
-## What works now, and what does not
+## What works, and what doesn't yet
 
-<!-- RELEASE-NUMBERS: the coordinator updates every number in this section after the run on 135 boards. Keep the dates. -->
+<!-- BENCHMARK-START -->
+BENCHMARK_PLACEHOLDER
+<!-- BENCHMARK-END -->
 
-Copperway is a first release. Read this section before you trust a result.
-
-**What works well now.** Small and mid-size boards with 2 or 4 copper layers and up to about 400 connections, with
-slow digital logic, microcontrollers and power parts that you place yourself or leave to Copperway.
-
-- On 2026-12-23, 54 of 78 boards of this kind were fully connected, and 51 of them had no routing error. The median run
-  took about 57 s, on a laptop with an Nvidia RTX 3070 Laptop GPU, with Copperway in WSL2 (Linux inside Windows). The
-  Windows start file installs the CPU build by default. It offers the GPU build when it finds an Nvidia card, or you
-  start it with `-Gpu`. That Windows build ran clean on one other card (RTX 3070 Ti), but we did not run this benchmark
-  with it. The
-  [benchmark](docs/design/BENCHMARK_2026-12-23.md) has the details. <!-- RELEASE-NUMBERS: 54 of 78, 51, 57 s, 2026-12-23 -->
-- **Without an Nvidia GPU,** the router runs on the CPU. On 2026-12-22, three small boards were fully connected on a
-  laptop with an Intel Core Ultra 7 258V and no Nvidia GPU: 8 connections in 10 s, 20 connections in 11 s and 125
-  connections in 121 s (the very first run took 16 s longer, because it prepares the router).
-  <!-- RELEASE-NUMBERS: CPU times of 2026-12-22 -->
-  We did not measure a board of 400 connections on the CPU, and we did not run these three boards on the Nvidia laptop.
-  The time grows faster than the number of connections, so expect several minutes for a big board. To use an
-  Nvidia GPU, read the [GPU support](docs/INSTALL.md#gpu-support) section of the install guide.
-
-**What does not work well yet.**
-
-- **Large boards.** Boards with more than about 400 connections often stay incomplete. On 2026-12-23, 77 of the 135
-  test boards of all sizes were fully connected. Of the 36 boards with more than 500 connections, 11 were.
-  <!-- RELEASE-NUMBERS: 77 of 135, 11 of 36, 2026-12-23 -->
-- **Big BGA chips and FPGA or SoC boards.** We did not qualify them. Route them by hand, or expect many open connections.
-- **Placement from a schematic.** This is the weaker half. On 2026-12-21 and 2026-12-22, 8 of 28 runs and 7 of 28 runs
-  from a schematic ended fully connected. <!-- RELEASE-NUMBERS: 8 of 28, 7 of 28 -->
-  The more parts you place yourself, the better the result. Place the key parts, the connectors and the
-  edge parts in KiCad first.
-- **RF, fast memory, high-speed serial buses and high-current power stages.** Route these by hand.
-- **KiCad 10 only.** The boards and schematics must be KiCad 10 files (older boards are upgraded on a copy).
-- **Platforms.** Full runs exist for WSL2 and for native Windows on one laptop. An AMD card (Radeon RX 6700 XT) passed a
-  short test on native Linux with small boards. macOS has had no run.
-
-**What the result words mean.**
+### What the result words mean
 
 | Word | Meaning |
 |---|---|
-| `BOARD CLEAN` | Every connection is routed and KiCad's DRC found no error on the board. It does not mean that the board is right: the DRC cannot see a wrong schematic, a wrong footprint or a wrong part |
-| `ROUTER CLEAN (board DRC has errors)` | Every connection is routed and the new tracks are clean. KiCad still reports errors that the input board already had |
-| `RULES NOT MET` | Every connection is routed, but the board misses a rule of the rules file that you gave with `-c`. The message names each rule and by how much. KiCad's DRC does not look at these rules |
-| `INCOMPLETE` | Some connections are open. The report lists them. Finish them by hand |
-| `NOT READY TO ORDER` | The board has an open connection, a routing error, or a track, via or hole below the minimum that your fab can make. Do not order it. Read the message: it names the cause |
-| `NOT CHECKED` | KiCad's DRC did not finish, so nobody checked the board. Open it in KiCad, press B to fill the pours, run *Inspect > Design Rules Checker*, and then decide |
+| `BOARD CLEAN` | Everything is routed and KiCad's DRC found no errors. That doesn't make the board right: the DRC can't spot a wrong schematic, footprint or part |
+| `ROUTER CLEAN (board DRC has errors)` | Everything is routed and the new tracks are clean. The errors KiCad still shows were on your board before we started |
+| `RULES NOT MET` | Everything is routed, but the board misses something in the rules file you gave with `-c`. The message says which rule and by how much. KiCad's DRC doesn't check these |
+| `INCOMPLETE` | Some connections are still open. The report lists them so you can finish them by hand |
+| `NOT READY TO ORDER` | Don't order this board. Something is unrouted, breaks a rule, or is smaller than your fab can make. The message tells you what |
+| `NOT CHECKED` | KiCad's DRC didn't finish, so nobody has checked this board. Open it in KiCad, press B to fill the pours, and run *Inspect > Design Rules Checker* yourself |
 
-**Check the result before you order.** Copperway is not a certified tool. A fab check covers track width, via size,
-annular rings, hole spacing, copper gaps, copper to board edge and pad spacing. It does not cover solder mask webs,
-silkscreen, assembly access or electrical function. Open the board in KiCad, run the DRC, look at every power net and
-every connector, and compare the result with the schematic before you send files to a fab. If you are not sure, ask
-a person who builds boards.
+**Check the board yourself before you order it.** Copperway isn't certified for anything. Its fab check looks at track widths, via sizes,
+annular rings, hole spacing, and the gaps between copper, pads and the board edge. It doesn't look at solder mask webs, silkscreen,
+assembly access, or whether the circuit works. Open the board in KiCad, run the DRC, follow every power net and connector, and compare it
+with your schematic. If you're not sure about something, ask somebody who builds boards.
 
 ## Quick start
 
 1. In KiCad, assign footprints, run *Tools > Update PCB from Schematic*, and draw the board outline on `Edge.Cuts`.
-2. Move your connectors and key chips inside the outline. Leave all other parts in the pile outside it. Save.
-3. On the Copperway page, press **Choose KiCad file** and select your project. Then press **Route my board**.
-   The first run needs some extra time to prepare the router.
-4. When the run ends, press **Open board in KiCad**. The result is in a new `copperway-out` folder in your project folder.
-   Your input files are not changed.
+2. Move your connectors and key chips inside the outline. Leave everything else in the pile outside it, and save.
+3. On the Copperway page, press **Choose KiCad file**, pick your project, then press **Route my board**. The very first run takes a bit
+   longer while the router gets itself ready.
+4. When it's done, press **Open board in KiCad**. The result is in a new `copperway-out` folder inside your project folder. Your own files
+   aren't touched.
 
-If you prefer a terminal, use the command line. Open the extracted folder in File Explorer, click the address bar,
-type `powershell` and press Enter. Then run:
+Prefer a terminal? Open the extracted folder in File Explorer, click the address bar, type `powershell` and press Enter. Then:
 
 ```powershell
 $py = "$env:USERPROFILE\copperway\mamba\envs\pcbroute\python.exe"
@@ -106,55 +70,52 @@ $py = "$env:USERPROFILE\copperway\mamba\envs\pcbroute\python.exe"
 & $py -m copperway.cli report "$env:USERPROFILE\copperway-results\board"        # the result in words
 ```
 
-To route a board that is already placed, give the `.kicad_pcb` file only. The
-[quick start](docs/release/QUICK_START.md) has a sample board and the expected output. WSL2 and Linux users: see the
-[install guide](docs/INSTALL.md#windows-with-wsl2).
+If the board is already placed, give it just the `.kicad_pcb` file. The [quick start](docs/release/QUICK_START.md) walks you through a
+sample board and shows what you should see. For WSL2 and Linux, use the [install guide](docs/INSTALL.md#windows-with-wsl2).
 
 ## Main options
 
 | Option | Meaning |
 |---|---|
-| `--frame F.kicad_pcb` | The board with your outline and placed parts. Parts on the board stay where they are. Parts in the pile are placed by Copperway |
-| `--hint` | Allow unlocked parts to move. The frame outline stays fixed |
-| `--allow-outline-growth` | With `auto --frame --hint`, let the placer try larger rectangular boards. Check the fit before ordering |
-| `--budget 30m` | Approximate time budget. Placement, setup and final checks can finish after the deadline |
+| `--frame F.kicad_pcb` | The board with your outline and the parts you've placed. Those stay put, and Copperway places whatever is still in the pile |
+| `--hint` | Let unlocked parts move. The outline still doesn't change |
+| `--allow-outline-growth` | With `auto --frame --hint`, let the placer try bigger rectangular boards. Check it still fits before you order |
+| `--budget 30m` | Roughly how long to spend. Setup, placement and the final checks can run past it |
 | `--layers N`, `--both-sides` | For a schematic without a frame: number of copper layers (default 2), and parts on the bottom side |
-| `--fab jlcpcb\|pcbway\|none` | The fab whose minimum sizes the router keeps and the board is checked against (default `jlcpcb`). A violation gives `NOT READY TO ORDER` |
-| `--keep-tracks all\|locked` | For a placed board: keep all existing tracks and vias (the default), or only the locked ones. The router routes around them |
-| `--rip-existing` | For a placed board: remove the existing tracks first, except the locked ones |
-| `--only-nets PATTERN`, `--skip-nets PATTERN` | For a placed board: route only these nets, or leave these nets out. The tracks and vias of the other nets stay. See [Route only some nets](docs/USER_GUIDE.md#route-only-some-nets) |
+| `--fab jlcpcb\|pcbway\|none` | Which fab's minimum sizes to respect (default `jlcpcb`). Anything below them gives `NOT READY TO ORDER` |
+| `--keep-tracks all\|locked` | For a placed board: keep all its tracks and vias (the default) or just the locked ones, and route around them |
+| `--rip-existing` | For a placed board: throw away the existing tracks first, apart from locked ones |
+| `--only-nets PATTERN`, `--skip-nets PATTERN` | For a placed board: route only these nets, or everything but these. The other nets keep their tracks and vias. See [Route only some nets](docs/USER_GUIDE.md#route-only-some-nets) |
 
-Other commands: `copperway place` (placement only), `copperway verify` (DRC and fab checks), `copperway report`
-(summary of a run). `copperway auto` exits with 0 when routing and the selected fab checks pass.
-It exits with 2 if either fails or no board was placed, and with 3 if the chosen nets are done but you left nets out. Check `board_clean` for errors elsewhere on the board.
-The [reference](docs/REFERENCE.md) lists the output files, the `report.json` fields
-and a troubleshooting table.
+There's also `copperway place` (placement only), `copperway verify` (KiCad's DRC plus the fab checks) and `copperway report` (a summary of
+a run). `copperway auto` exits with 0 if the routing and fab checks pass, 2 if either fails or nothing was placed, and 3 if the nets you
+chose are done but you left others out. Look at `board_clean` for errors elsewhere on the board. The
+[reference](docs/REFERENCE.md) covers the output files, the fields of `report.json`, and what to do when something goes wrong.
 
-For automated checks, run `copperway verify out/best/board.kicad_pcb --strict --fab jlcpcb`.
-Add `--schematic board.kicad_sch` to check the output against the original schematic.
-This requires clean whole-board KiCad DRC and a passing fab check. See [strict verification](docs/REFERENCE.md#strict-verification).
+For automated checks, use `copperway verify out/best/board.kicad_pcb --strict --fab jlcpcb`, with `--schematic board.kicad_sch` to compare
+against the original schematic. It only passes if KiCad's DRC is clean for the whole board and the fab check passes too. See
+[strict verification](docs/REFERENCE.md#strict-verification).
 
-## More
+## More to read
 
-- [Documentation index](docs/README.md)
-- [User guide](docs/USER_GUIDE.md): step by step, for a new PCB designer
-- [Limitations](docs/LIMITATIONS.md): what the tool does not do well
-- [Writing style](docs/WRITING_STYLE.md): the rule for all text in this repository
+- [User guide](docs/USER_GUIDE.md), step by step, for people new to PCB design
+- [How it works](docs/HOW_IT_WORKS.md): the whole system, the techniques and the reasons behind them
+- [Limitations](docs/LIMITATIONS.md)
+- [Documentation index](docs/README.md) for everything else, including every experiment we've run
 
 ## Licence
 
-Copperway is source-available under the [PolyForm Shield License 1.0.0](LICENSE). It is not open source. This is a
-summary. The licence text decides.
+Copperway is source-available under the [PolyForm Shield License 1.0.0](LICENSE). That isn't an open-source licence. In short (the licence
+itself is what counts):
 
-- You can use Copperway free of charge, also at work, to design boards that you sell.
+- You can use it for free, at work too, and sell the boards you design with it.
 - You can change it for your own use.
-- You cannot provide a product or a service that competes with Copperway. This includes a hosted routing service, a paid
-  copy and a competing fork, also when it is free.
+- You can't offer a product or service that competes with it. That covers a hosted routing service, a paid copy, or a competing fork, even a
+  free one.
 
-Versions published before this change stay under the GNU General Public License, version 3 or later.
+Versions published before the licence changed are still under the GNU General Public License, version 3 or later. The code that came from
+KiCad (a patch of the KiCad-based PCBWorld routing engine) was removed on 2026-12-22. Commit `938b28b` is the last one that has it, along
+with the legacy router that used it. The licence itself didn't change.
 
-The code that came from KiCad (a patch of the KiCad-based PCBWorld routing engine) is removed as of 2026-12-22. Commit `938b28b` is the last version that has it, with the legacy router that used it. The licence itself
-did not change.
-
-Some files come from other projects and keep their own licences. [THIRD_PARTY.md](THIRD_PARTY.md) lists them. Read it
-before you redistribute the test boards or the benchmark results.
+Some files come from other projects and keep their own licences, listed in [THIRD_PARTY.md](THIRD_PARTY.md). Check it before you
+redistribute the test boards or the benchmark results.

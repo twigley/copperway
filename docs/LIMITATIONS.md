@@ -1,85 +1,106 @@
 # Limitations
 
-Status: current, 2026-12-21. We found these limits by routing open-source KiCad boards and checking each result with
-KiCad's own DRC. We compared the result with the designer's own routing of the same placement.
+Status: current, 2026-12-31.
 
-**Warning:** Always run KiCad's DRC and look at the board before you order it.
+These come from routing a lot of open-source KiCad boards, checking each one with KiCad's own design rule check (DRC), and comparing it with what
+the original designer did on the same placement.
 
-- **Use.** The tool suits small and mid-size boards with slow digital logic and microcontrollers. Review USB
-  layout against your interface and device requirements separately. It does not
-  suit RF, fast memory, high-speed serial buses or high-current switching. Route those boards by hand.
-- **Placement from a schematic is the weaker half.** On the 14-board baseline of 2026-12-05, 11 of 56 runs placed
-  from a schematic came out fully connected. One board did better than the designer's own placement
-  ([V5 decision](design/V5_DECISION.md)). The more parts you place yourself, the better the result. Expect to finish
-  a few connections by hand ([user guide](USER_GUIDE.md#5-finish-a-missing-connection-by-hand)).
-- **Differential pairs.** A pair gets the differential pair width and gap of a net class that you define, when
-  they differ from the `Default` values. The router does not hold a gap that is smaller than the clearance. Beside
-  pads, the two nets can be closer or farther than the gap. `report.json` gives the share of each pair at its gap
-  (`quality.pair_gap`) and warns when the gap does not hold. KiCad DRC does not check the class gap.
-- **Signal integrity.** The router finds differential pairs by name (`_P`/`_N` and similar). It routes them side by
-  side and matches their length. It checks impedance on outer layers only. It does not control crosstalk. Return
-  paths are handled in a rough way: a cost on an outer layer with a ground pour, and repair of plane islands after
-  routing.
-- **Power.** The router does not know currents. It finds supply nets by name (`3V3`, `+5V`, `VBUS`, `PWR3V3` and
-  similar). It gives them 2x the track width (0.5 to 1 mm), or the width of their net class. A net class
-  width can narrow only within 1 mm of one of the net's pads (or one track width, if that is more), where a track
-  enters the pad. There it takes the widest track that fits between the neighbours, not the normal width. The router
-  warns about each net that does, with the length and the narrowest width. It does not know how much current each
-  branch of a net carries. Give high-current nets a wide net class.
-- **Design rules.** The router reads clearance, hole and edge rules from `.kicad_dru`. Later global rules
-  override earlier rules of the same type. It handles identical scopes and ignored rules, but only scans
-  conditions for names and item types. Partially overlapping scopes can give different results in KiCad.
-  A clearance between two groups of nets (`A.NetClass == 'Bus' && B.NetClass == 'Logic'`, an isolation gap) holds
-  between these groups only. The router evaluates the names in such a condition with `&&`, `||`, `!`, `!=` and brackets.
-  Other tests, such as a courtyard or an area, count as true, so the router can keep the clearance in more places than
-  KiCad. This can close the pads of an isolation part. If the condition names nets on one side only, the clearance holds
-  against all nets. KiCad 10 never finds `A.Net == 'name'` true: use `A.NetName`. The router keeps such a rule and gives a warning. It does not use creepage rules: KiCad's DRC checks them. Of the `physical_hole_clearance` rules it reads one form: the hole of a via against an SMD pad.
-  A pad or a footprint with a clearance of its own keeps that clearance, as in KiCad: it replaces the net classes and the
-  custom rules, also where it is smaller. Only the board minimum, the hole clearances and a rules file (`-c`) still hold there.
-  A net class can ask for less clearance than `Default`. A net in several classes takes each value from the class with priority.
-  Check `rule_audit.custom_rules` for severity, order and approximation. Where a net class sets a track width or
-  via size that differs from `Default`, the router uses it for the nets of that class. Only a connection that is still open
-  after the search can get a [smaller via](REFERENCE.md#smaller-vias). `Default` is more flexible:
-  the router can make a large `Default` via smaller on tight boards. A class value that equals `Default`'s is
-  treated the same way, because KiCad copies it into each new class. The router prints each skipped rule at the start of a run and lists it in `report.json` (`skipped_rules`). Details:
-  [DRU audit](design/DRU_AUDIT.md).
-- **Kept copper.** The GPU router keeps existing tracks, arcs and vias as fixed copper (`--keep-tracks`). It never
-  moves them, so a kept track that blocks a connection leaves that connection open. A new track joins kept copper at
-  a pad, or at a free end of a kept track, not in the middle of a track. Pours count as no connection: two pads that
-  only a pour joins still get a track. The free half of a pair follows a kept half, at the pair gap, as far as the kept tracks go. We tested
-  kept copper on two small boards only (ecc83 and pic_programmer), not on the benchmark set.
-- **Teardrops.** The router makes no teardrops itself. KiCad makes the ones that the board's settings ask for when it checks the
-  output. Without that check, add them in KiCad with **Edit** > **Edit Teardrops...**. We did not test boards that KiCad 7 wrote.
-- **Chosen nets.** `--only-nets` and `--skip-nets` choose nets, not an area of the board. A new track can cut the pour of a net
-  that you left out. The router does not repair that pour. It reports the connections that opened. The router also does not keep room
-  for the nets that you route later: route the difficult nets first. We tested the options on small boards only.
-- **Drawn copper.** A track may cross a copper shape that is drawn on the board, or run beside it, only if the track and
-  the shape have the same net. The router keeps all tracks away from the drawn copper of a footprint, because KiCad gives it no net
-  and reports a clearance error. A pad that such copper covers can stay open. Vias keep clear of all drawn copper. Details:
-  [reasons for open connections](design/OPEN_REASONS.md#which-drawn-copper-a-track-may-touch).
-- **Vias.** Through vias only. A kept blind or buried via is an obstacle on its own layers, and no new via comes
-  near its hole. The router uses more vias than a designer: 63 against 41 on machdyne-werkzeug, with the
-  via clean-up pass.
-- **Rules files.** The GPU router reads a rules file (`-c`) and guides (`--guides`), with these limits:
-  - A keep-away holds for tracks, vias and pads of the two sides. If two pads of the parts are nearer than the
-    distance, KiCad reports them: the router cannot move pads.
-  - Length groups get bumps after routing, at most 32 for each net, each at most 1 mm out from the track. A group that
-    needs more length, or that has no straight run with room, stays out of its skew. KiCad DRC then reports it.
-    The bumps come after the search, also when the search used all the time (at most 30 seconds more). A group with an
-    open connection gets none.
-  - One width serves all layers. A current on a board with inner layers is sized for an inner layer, so outer tracks
-    are wider than they need to be.
-  - `lock_on_success` holds a net like a differential pair: the router releases it when another connection has no
-    legal way. Guides are soft costs, not hard limits.
-  - `mode_pref`, `anchors` and `weights` (guides) are refused.
-  - `via_necks` treats each via as a through via, and measures on the input board's pour fills. Two vias that break
-    the rule together are found only after routing: one connection then routes again, and stays open if it still
-    breaks the rule.
-  - We tested the rules file on the SI test board and the guides on one net of it, on CPU only.
-- **Big boards.** Dense boards take longer (`--budget` is the limit). Large FPGA, SoC and BGA boards are not
-  qualified.
-- **Platforms.** Linux and WSL2 are tested. Native Windows has done full runs on one Windows 11 laptop. Native Linux and
-  macOS have no full run yet.
-  The schematic and the frame must be KiCad 10. Copperway upgrades older frames to KiCad 10 on a copy.
+**Whatever Copperway tells you, run KiCad's DRC and look at the board before you order it.**
 
-Known gaps and open work: [GAPS](design/GAPS.md).
+## What it's for
+
+Small and mid-size boards with slow digital logic and microcontrollers. Leave RF, fast memory, high-speed serial buses and high-current
+switching to a person. If your board has USB on it, check that part of the layout against your interface and device requirements separately.
+
+**Placement from a bare schematic is the weaker half.** On our 14-board baseline of 2026-12-05, 11 of 56 runs placed from a schematic came out
+fully connected. One board did better than the designer's own placement ([V5 decision](design/V5_DECISION.md)). The more parts you place
+yourself, the better it goes, and you should still expect to
+[finish a few connections by hand](USER_GUIDE.md#5-finish-a-missing-connection-by-hand).
+
+**Dense boards take longer** (`--budget` sets the limit) and may not finish. We haven't qualified it for large FPGA, SoC and BGA boards.
+
+## Electrical things it doesn't understand
+
+**Currents.** The router doesn't know them. It spots supply nets by name (`3V3`, `+5V`, `VBUS`, `PWR3V3` and similar) and gives them twice the
+track width (0.5 to 1 mm), or whatever their net class says. A net class width may narrow only within 1 mm of one of the net's pads (or one track
+width, if that's more), where the track enters the pad. There it takes the widest track that fits between the neighbours. You get a warning for
+each net where that happens, with the length and the narrowest width. It can't tell how much current each branch carries, so give high-current
+nets a wide net class.
+
+**Signal integrity.** It finds differential pairs by name (`_P`/`_N` and similar), runs them side by side and matches their length. It checks
+impedance on outer layers only, and doesn't control crosstalk. Return paths get rough treatment: tracks cost more on an outer layer that has a
+ground pour, and plane islands are reconnected after routing.
+
+**Differential pair gaps.** A pair gets the width and gap of a net class you define, when those differ from the `Default` values. It won't hold a
+gap smaller than the clearance, and beside pads the two nets can be closer or farther apart. `report.json` says how much of each pair is at its
+gap (`quality.pair_gap`) and warns you when it isn't holding. KiCad's DRC doesn't check a class gap at all.
+
+## Design rules
+
+The router reads clearance, hole and edge rules from `.kicad_dru`, and prints every rule it skips at the start of a run. They're also listed
+in `report.json` (`skipped_rules`), and the [DRU audit](design/DRU_AUDIT.md) has the details. Here's where it can differ from KiCad:
+
+- Later global rules override earlier ones of the same type. It handles identical scopes and ignored rules, but it only scans conditions for names
+  and item types. Rules whose scopes partly overlap can come out differently in KiCad.
+- A clearance between two groups of nets (`A.NetClass == 'Bus' && B.NetClass == 'Logic'`, an isolation gap) applies between those groups only.
+  It understands names combined with `&&`, `||`, `!`, `!=` and brackets. Any other test, such as a courtyard or an area, counts as true, so the
+  router may keep that clearance in more places than KiCad would. That can close off the pads of an isolation part. If the condition names nets on
+  one side only, the clearance holds against all nets.
+- KiCad 10 never finds `A.Net == 'name'` true, so use `A.NetName`. The router follows such a rule anyway and warns you.
+- It ignores creepage rules, which KiCad's DRC does check. Of the `physical_hole_clearance` rules it reads one form: the hole of a via against an
+  SMD pad.
+- A pad or footprint with its own clearance keeps it, as in KiCad. It replaces the net classes and custom rules, even when it's smaller. Only the
+  board minimum, the hole clearances and a rules file (`-c`) still apply there.
+- A net class can ask for less clearance than `Default`. A net in several classes takes each value from the class with priority. Check
+  `rule_audit.custom_rules` for severity, order and approximation.
+- If a net class sets a track width or via size that differs from `Default`, the router uses it. Only a connection that's still open after the
+  search can get a [smaller via](REFERENCE.md#smaller-vias).
+- `Default` is looser. The router can shrink a large `Default` via on tight boards. It treats a class value equal to `Default`'s the same way,
+  because KiCad copies that value into every new class.
+
+## Tracks and vias
+
+**Through vias only.** An existing blind or buried via is treated as an obstacle on its own layers, and no new via goes near its hole. The router
+also uses more vias than a designer would: 63 against 41 on machdyne-werkzeug, even after its via clean-up pass.
+
+**Kept copper stays exactly where it is** (`--keep-tracks`), so a kept track that blocks a connection leaves it open. New tracks join kept copper
+at a pad or at the free end of a track, never halfway along one. Pours don't count as connections, so two pads joined only by a pour still get a
+track. The free half of a pair follows the kept half at the pair gap for as long as the kept tracks last. We've only tested this on two
+small boards (ecc83 and pic_programmer), not on the benchmark set.
+
+**Choosing nets.** `--only-nets` and `--skip-nets` pick nets, not an area of the board. A new track can cut the pour of a net you left out. The
+router doesn't repair that, but it does report the connections it opened. It doesn't leave room for nets you'll route later either, so route
+the difficult ones first. We've only tested these options on small boards.
+
+**Copper drawn as shapes.** A track may cross or run beside a drawn copper shape only if both belong to the same net. All tracks keep away from
+copper drawn inside a footprint, because KiCad gives it no net and reports a clearance error. A pad covered by such copper can stay open. Vias
+keep clear of all drawn copper. The details are in
+[reasons for open connections](design/OPEN_REASONS.md#which-drawn-copper-a-track-may-touch).
+
+**Teardrops** come from KiCad, not from the router. KiCad makes the ones your board settings ask for when it checks the output. Without that
+check, add them with **Edit** > **Edit Teardrops...**. We haven't tested boards written by KiCad 7.
+
+## Rules files and guides
+
+The router reads a rules file (`-c`) and guides (`--guides`), with some limits:
+
+- A keep-away covers tracks, vias and pads on both sides. If two pads are already closer than the distance, KiCad reports them, because the router
+  can't move pads.
+- Length groups get bumps after routing: at most 32 per net, each sticking out at most 1 mm. A group that needs more than that, or has no straight
+  stretch with room, stays outside its skew, and KiCad's DRC reports it. This happens after the search, even if the search used all the time (at
+  most 30 seconds more). A group with an open connection gets no bumps.
+- One width is used on all layers. On a board with inner layers, a current is sized for an inner layer, so outer tracks end up wider than they need
+  to be.
+- `lock_on_success` holds a net the way a differential pair is held: it's let go if another connection has no legal way through. Guides make places
+  cheaper or dearer, and never forbid them outright.
+- `mode_pref`, `anchors` and `weights` (guides) are refused.
+- `via_necks` treats every via as a through via and measures the pour fills of the input board. If two vias only break the rule together, that's
+  found after routing. One connection is then routed again, and stays open if it still breaks the rule.
+- We've tested the rules file on the SI test board and the guides on one of its nets, both on the CPU only.
+
+## Platforms
+
+Linux and WSL2 are tested, although nobody has done the full setup on a native Linux PC. Native Windows has done full runs on one Windows 11
+laptop. macOS hasn't had a full run yet. The schematic and the board have to be KiCad 10. Copperway upgrades an older board on a copy.
+
+Known gaps and open work are in [GAPS](design/GAPS.md).

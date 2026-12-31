@@ -1,13 +1,12 @@
 # Quick start: your first board in 15 minutes
 
-Status: draft for the first release, 2026-12-22. We checked the commands on one Windows 11 laptop. We did not check the
+Status: draft for the first release, 2026-12-31. The commands were checked again on one Windows 11 laptop that day. Nobody has checked the
 button steps on a clean PC.
 
-This page takes you from nothing to a routed sample board. The sample is a small test board that we made for this
-project. It is not a real product: it has 17 single-pad parts and 8 connections. Use it to learn the steps, then use
-your own board.
+This takes you from nothing to a routed sample board. The sample is a little test board we made ourselves, with 17 single-pad parts and 8
+connections. It isn't a real product. It's just there so you can learn the steps before you try your own board.
 
-**Before you order any board,** read [what works and what does not](../../README.md#what-works-now-and-what-does-not).
+**Before you order any board,** read [what works and what doesn't yet](../../README.md#what-works-and-what-doesnt-yet).
 
 ## What you need
 
@@ -15,57 +14,55 @@ your own board.
 - [KiCad 10 for Windows](https://www.kicad.org/download/windows/), in the folder that the installer suggests
 - 10 minutes for the setup, and 2 minutes for the sample
 
-You do not need git, Python, WSL, a GPU or administrator rights.
+You don't need git, Python, WSL, a graphics card or administrator rights.
 
 ## 1. Install (about 3 to 10 minutes)
 
 1. Download the Copperway ZIP file. <!-- RELEASE: use the link of the tagged release, not main.zip -->
-2. Right-click the ZIP file and select **Extract All**. Do not start Copperway inside the ZIP file.
-3. Open the new folder until you see `Start-copperway`. Keep this folder: Copperway runs from it.
-4. Double-click `Start-copperway`. If Windows shows "Windows protected your PC", select **More info**, then
-   **Run anyway**. The file has no signature, so Windows warns you. Read
-   [the install guide](../INSTALL.md#if-windows-shows-a-warning).
-5. The black window shows `[ok] KiCad 10.x` and the free disk space. Press Enter.
-6. Wait. The window shows the download and the install steps. It ends with `Ready to route.` Your browser then opens the
-   Copperway page. The setup uses about 0.4 GB of download and 2.6 GB of disk space.
+2. Right-click it and choose **Extract All**. Don't run Copperway from inside the ZIP.
+3. Open folders until you see `Start-copperway`. Keep this folder, because Copperway runs from it.
+4. Double-click `Start-copperway`. If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**. It warns you because the
+   file isn't signed. There's more about that in [the install guide](../INSTALL.md#if-windows-shows-a-warning).
+5. The black window shows `[ok] KiCad 10.x` and how much disk space is free. Press Enter.
+6. Wait while it downloads (about 0.4 GB) and installs (about 2.6 GB). It finishes with `Ready to route.` and opens the Copperway page in your
+   browser.
 
-**Expected:** the page shows **Choose KiCad file**. A **Copperway** icon is on your Desktop.
-Keep the black window open while you use the page.
+**You should see** a page with **Choose KiCad file**, and a **Copperway** icon on your Desktop. Leave the black window open while you use the
+page.
 
-If a step fails, start `Start-copperway` again. It keeps the finished steps.
+If a step fails, start `Start-copperway` again. It picks up where it left off.
 
 ## 2. Copy the sample board
 
-The sample is in the folder `tests\fixtures\si` of the extracted folder. Copy the whole folder `si` to
-`Documents\copperway-sample`. Copperway writes its results next to the board, so use a copy.
+You'll find the sample in `tests\fixtures\si` inside the extracted folder. Copy the whole `si` folder to `Documents\copperway-sample`. Working on
+a copy is a good habit, because Copperway writes its results next to the board.
 
-The folder holds `si.kicad_pcb` (the board) and `si.kicad_pro` (its rules).
+The folder contains `si.kicad_pcb` (the board) and `si.kicad_pro` (its rules).
 
 ## 3. Route it with the web page
 
 1. On the Copperway page, press **Choose KiCad file** and select `si.kicad_pcb` in your copy.
 2. Press **Route my board**.
-3. Wait 10 to 30 seconds. The first run is slower, because the router prepares itself.
+3. Give it up to a minute. The first run is the slowest, because the router has to get itself ready.
 
-**Expected result:**
+**You should get:**
 
 | Item | Value |
 |---|---|
 | Result word | `BOARD CLEAN` |
 | Connections | 8 of 8 routed, 0 open |
 | Vias | 2 |
-| Time | about 10 s (about 26 s for the first run), on a laptop with no Nvidia GPU |
+| Time | 10 to 25 s, or 26 to 62 s for the first run, on a laptop with no Nvidia card |
 
-4. Press **Open board in KiCad**. The result is in the folder `copperway-out` next to your copy. Your input files do not change.
+4. Press **Open board in KiCad**. The result is in the `copperway-out` folder next to your copy. Your own files don't change.
 
-In KiCad you see the sample board with tracks. Two kinds of warning are normal for this sample, because it is a
-synthetic board: parts with no courtyard, and parts that are not in a footprint library. KiCad's Design Rules Checker
-shows 0 errors and 0 unconnected items, and 35 warnings (17 missing courtyards, 17 library notes, 1 isolated copper
-area).
+KiCad shows the sample with tracks on it. Its Design Rules Checker should report 0 errors, 0 unconnected items and 35 warnings (17 missing
+courtyards, 17 library notes, 1 isolated copper area). Those warnings are normal here: it's a made-up board, so its parts have no courtyards and
+don't come from a library.
 
 ## 4. Route it from the command line (optional)
 
-Open the extracted folder in File Explorer. Click the address bar, type `powershell` and press Enter. Then run:
+Open the extracted folder in File Explorer, click the address bar, type `powershell` and press Enter. Then run:
 
 ```powershell
 $py = "$env:USERPROFILE\copperway\mamba\envs\pcbroute\python.exe"
@@ -73,8 +70,8 @@ $py = "$env:USERPROFILE\copperway\mamba\envs\pcbroute\python.exe"
 & $py -m copperway.cli report "$env:USERPROFILE\copperway-results\si"
 ```
 
-**Expected:** the last line of the first command starts with `BOARD CLEAN:` and the exit code is 0. The second command
-prints `BOARD CLEAN`, the number of open connections (0) and the paths of the files.
+**You should see** `BOARD CLEAN:` at the start of the last line, with exit code 0. The second command prints `BOARD CLEAN` again, with the number
+of open connections (0) and where the files are.
 
 ## 5. Check the result with KiCad's own tool
 
@@ -82,17 +79,17 @@ prints `BOARD CLEAN`, the number of open connections (0) and the paths of the fi
 & $py -m copperway.cli verify "$env:USERPROFILE\copperway-results\si\best\si.kicad_pcb" --strict --fab jlcpcb
 ```
 
-**Expected:** `result: BOARD CLEAN`, `checks: kicad-cli passed, fab passed`, exit code 0.
+**You should see** `result: BOARD CLEAN`, `checks: kicad-cli passed, fab passed`, exit code 0.
 
 ## 6. Use your own board
 
 1. In KiCad, assign footprints, run *Tools > Update PCB from Schematic*, and draw the board outline on `Edge.Cuts`.
-2. Move your connectors and key chips inside the outline. Leave the small parts in the pile outside it. Save.
+2. Move your connectors and key chips inside the outline. Leave the small parts in the pile outside it, and save.
 3. On the Copperway page, select your project and press **Route my board**.
-4. Read the result word. Open the board in KiCad. Run the Design Rules Checker. Look at every power net.
+4. Read the result word, open the board in KiCad, run the Design Rules Checker, and look at every power net.
 
-The [user guide](../USER_GUIDE.md) explains each step. If the result is not what you wanted, or if you got stuck,
-fill in the [feedback form](FEEDBACK.md). It takes 5 minutes, and you do not have to send your board.
+The [user guide](../USER_GUIDE.md) explains each step properly. If the result wasn't what you hoped for, or you got stuck, please fill in the
+[feedback form](FEEDBACK.md). It takes about 5 minutes, and you don't have to send us your board.
 
 ## If something goes wrong
 

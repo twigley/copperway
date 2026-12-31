@@ -1,21 +1,21 @@
 # User guide: from schematic to routed board
 
-Status: current, 2026-12-22. This guide is for a new PCB designer who uses Windows and KiCad 10. The steps for native
-Windows are first. The commands for WSL2 follow them. We checked
-the commands against `copperway --help` and the code. We took the KiCad menu names from general knowledge of KiCad 10
-and did not check them again.
+Status: current, 2026-12-31.
+
+This guide is for you if you're designing one of your first boards, on Windows, with KiCad 10. It shows the Windows steps first and the WSL2
+commands after them. The commands were checked against `copperway --help` and the code. The KiCad menu names come from general knowledge
+of KiCad 10, so if one isn't quite where we say, look nearby.
 
 ## What Copperway does
 
-You give Copperway a schematic and a board file. The board file holds the outline and the parts you placed. Copperway
-places the other parts, draws the copper tracks, adds a ground pour, and checks the board with KiCad's design rule
-check (DRC).
+You hand it a schematic and a board file with the outline and the parts you've already placed. It places the other parts, draws the copper
+tracks, adds a ground pour, and has KiCad run its design rule check (DRC) on the result.
 
-Copperway does not replace your judgement. You choose the board shape, the position of the connectors and the position
-of the important chips. You look at the result before you order a board.
+It doesn't replace your judgement. You decide the shape of the board and where the connectors and important chips go, and you look over the
+result before ordering.
 
-The tool suits small boards with microcontrollers, USB and slow digital signals. It does not suit RF, fast memory or
-high-current power stages. See the [limitations](LIMITATIONS.md).
+It's good at small boards with microcontrollers, USB and slow digital signals. Don't use it for RF, fast memory or high-current power
+stages. The [limitations](LIMITATIONS.md) go into more detail.
 
 ### Words you will see
 
@@ -37,73 +37,69 @@ high-current power stages. See the [limitations](LIMITATIONS.md).
 | DRC | Design rule check: KiCad's check of clearance, width, holes and connections |
 | fab | The company that builds your board |
 
-> **Not on Windows with WSL2?** The steps are the same after you install Copperway. On native Linux, follow
-> [Native Linux](platforms/NATIVE_LINUX.md), start the page with `copperway ui`, and read the Windows paths below as your own
-> folders. On macOS, follow [macOS](platforms/MACOS.md). On native Windows, follow [Native Windows](platforms/NATIVE_WINDOWS.md). Native Windows
-> has done full runs on one Windows 11 laptop. Native Linux and macOS have no full run yet.
+> **On something else?** Once Copperway is installed, the steps are the same everywhere. For Linux, see
+> [Native Linux](platforms/NATIVE_LINUX.md), start the page with `copperway ui`, and swap the Windows paths below for your own. For a Mac, see
+> [macOS](platforms/MACOS.md). There's more about Windows without WSL in [Native Windows](platforms/NATIVE_WINDOWS.md). We've done full
+> runs on native Windows on one Windows 11 laptop, and none yet on native Linux or macOS.
 
 ## 1. Prepare the board in KiCad (about 15 minutes)
 
-1. **Complete the schematic.** Give each part a footprint: in the schematic editor, use *Tools > Assign Footprints*.
-   Use *Tools > Annotate Schematic* so that each part has a reference such as `R1`. Copperway does not place a symbol
-   that has no footprint. It lists the symbol as `no_footprint` in `placement.json`, and `copperway auto` stops with
-   "Missing footprints". One exception: with `--frame`, a symbol with an empty footprint field is not an error when the
-   frame board already holds a part with the same reference inside the outline (for example a mounting hole that
-   you drew on the board only). That part stays where you put it.
-2. **Set layers and rules.** In the PCB editor, open *File > Board Setup*.
-   - Choose the number of copper layers. Two layers are the cheapest. Four layers are easier to route.
-   - Under *Design Rules*, set the minimum clearance, track width and via size that your fab can make. Look at the
-     capability page of your fab.
-   - Copperway reads these values from the project's `.kicad_pro` file.
-   - A net class sets track width for a group of nets. Give high-current nets a net class with a wide track.
-3. **Pull the parts in.** In the PCB editor, run *Tools > Update PCB from Schematic* (F8) and press *Update PCB*. All
-   parts appear in the pile outside the board area.
-4. **Draw the outline.** Select the `Edge.Cuts` layer and draw a closed shape. A rectangle is enough. You can add
-   round corners or holes. Copperway needs a closed outline. Without it you get the error `no Edge.Cuts outline`.
-   Draw the outline about 20 % larger than you think you need. A larger board is easier to route. You can make it
-   smaller later.
-5. **Place the parts that matter**, inside the outline:
-   - connectors, switches and LEDs: any part that must sit at an edge or at a fixed spot because of the enclosure;
-   - mounting holes (a part that is not in the schematic stays where it is and blocks that area);
-   - key chips: the microcontroller, the regulator, the USB chip, a sensor that must sit at a given place;
-   - optional: a crystal next to its chip.
+1. **Finish the schematic.** Every part needs a footprint (*Tools > Assign Footprints* in the schematic editor) and a reference such as `R1`
+   (*Tools > Annotate Schematic*). Copperway can't place a symbol without a footprint. It lists it as `no_footprint` in `placement.json`, and
+   `copperway auto` stops with "Missing footprints".
 
-   Leave the small parts (resistors, capacitors, diodes) in the pile. Copperway puts decoupling capacitors beside the
-   power pins of their chip. It puts a pull-up resistor next to the pin it serves.
+   There's one exception. If you use `--frame` and your board already has a part with the same reference inside the outline, such as a mounting
+   hole you only drew on the board, an empty footprint field is fine. That part stays where you put it.
+2. **Set the layers and rules** under *File > Board Setup* in the PCB editor.
+   - Pick the number of copper layers. Two is cheapest, four is easier to route.
+   - Under *Design Rules*, enter the minimum clearance, track width and via size your fab can make. You'll find them on the fab's
+     capabilities page. Copperway reads them from the project's `.kicad_pro` file.
+   - A net class sets the track width for a group of nets. Give anything carrying a lot of current a net class with a wide track.
+3. **Bring the parts in.** Run *Tools > Update PCB from Schematic* (F8) and press *Update PCB*. All the parts turn up in a pile next to the
+   board area.
+4. **Draw the outline** as a closed shape on the `Edge.Cuts` layer. A rectangle will do, and you can add rounded corners or holes. If it isn't
+   closed you'll get the error `no Edge.Cuts outline`. Make it about 20% bigger than you think you need. A roomy board is easier to route,
+   and you can shrink it later.
+5. **Place the parts that matter** inside the outline:
+   - connectors, switches and LEDs, and anything else the enclosure fixes in place;
+   - mounting holes (if a part isn't in the schematic, it stays put and keeps that area clear);
+   - the main chips: the microcontroller, regulator, USB chip, or a sensor that has to be in a certain spot;
+   - a crystal next to its chip, if you like.
 
-   **Warning:** A part counts as placed if any pad is inside the bounding box of the outline. Keep the pile well away
-   from the outline. Do not leave a stray resistor inside the board unless you want it exactly there.
-6. **Save and close the PCB editor.** Do not draw tracks. The router replaces all tracks and vias that are not
-   locked. To keep a track that you routed by hand, lock it: select it and press **L**.
+   Leave the small stuff (resistors, capacitors, diodes) in the pile. Copperway puts decoupling capacitors beside the power pins they
+   belong to, and pull-up resistors next to the pin they serve.
 
-The frame can be the project's own `.kicad_pcb`. If KiCad 9 or an older version saved the frame, Copperway upgrades a
-copy to KiCad 10. It does not change your file.
+   **Warning:** a part counts as placed if any of its pads is inside the box around your outline. Keep the pile well clear, and don't
+   leave a stray resistor on the board unless that's really where you want it.
+6. **Save and close the PCB editor.** There's no need to draw any tracks. Starting from a schematic, the router replaces every track and via
+   that isn't locked. To keep one you routed by hand, select it and press **L** to lock it.
+
+The board can simply be the project's own `.kicad_pcb`. If it was saved by KiCad 9 or older, Copperway upgrades a copy to KiCad 10 and leaves
+your file alone.
 
 ## 2. Run Copperway
 
 ### Option A: the web page and one icon
 
-**Note:** We did not test this on a clean Windows machine. The full install and the page worked on the developer's
-Windows 11 laptop.
+We've used the full install and the page on the developer's Windows 11 laptop, but not on a clean Windows PC.
 
-1. Install Copperway once. See the [install guide](INSTALL.md). On native Windows, `Start-copperway` puts the icon on
-   your Desktop for you. With WSL2, run this once in the WSL terminal:
+1. Install Copperway once, following the [install guide](INSTALL.md). On native Windows, `Start-copperway` puts the icon on your Desktop. In
+   WSL2, run this once in the WSL terminal:
 
    ```bash
    .work/mamba/envs/pcbroute/bin/copperway ui --make-shortcut
    ```
 
-2. Double-click **Copperway** on the Desktop. A console window opens and your browser shows the page. Close the
-   console window to stop Copperway.
+2. Double-click **Copperway** on the Desktop. A console window opens, and your browser shows the page. Closing the console window stops
+   Copperway.
 
-Without the icon, double-click `Start-copperway` again. In WSL2, run `bash scripts/copperway-ui.sh`, or `copperway ui` (options: `--port N`, `--no-browser`). To
-remove the icon, run `copperway ui --remove-shortcut`. Use `--dest DIR` to write the icon to another folder. If
-something is missing, run `python -m copperway.ui.doctor`. It names what to fix.
+No icon? Double-click `Start-copperway` again, or in WSL2 run `bash scripts/copperway-ui.sh` or `copperway ui` (options: `--port N`,
+`--no-browser`). `copperway ui --remove-shortcut` takes the icon away, and `--dest DIR` puts it in another folder. If something seems to be
+missing, `python -m copperway.ui.doctor` will tell you what to fix.
 
 ### Option B: the command line
 
-On native Windows, open the extracted folder in File Explorer, click the address bar, type `powershell` and press
-Enter. Then run:
+On native Windows, open the extracted folder in File Explorer, click the address bar, type `powershell` and press Enter. Then run:
 
 ```powershell
 $py = "$env:USERPROFILE\copperway\mamba\envs\pcbroute\python.exe"
@@ -111,7 +107,7 @@ $py = "$env:USERPROFILE\copperway\mamba\envs\pcbroute\python.exe"
     --frame "C:\Users\you\Documents\KiCad\board\board.kicad_pcb" -o "$env:USERPROFILE\copperway-results\board"
 ```
 
-Put quotes around a path that has spaces. The rest of this guide shows the WSL2 form of the same command.
+Put quotes around any path with spaces in it. From here on, the guide shows the WSL2 version of each command.
 
 In WSL2, open a WSL terminal. The Windows folder `C:\Users\you\Documents\KiCad\board` is
 `/mnt/c/Users/you/Documents/KiCad/board` in WSL.
@@ -123,170 +119,161 @@ copperway auto "/mnt/c/Users/you/Documents/KiCad/board/board.kicad_sch" \
     --frame "/mnt/c/Users/you/Documents/KiCad/board/board.kicad_pcb" -o ~/out/board
 ```
 
-Use a new `-o` folder for each run. Then the earlier results stay.
+Use a new `-o` folder each time, so your earlier results are still there to compare.
 
-What happens during the run:
+Here's what happens while it runs:
 
-1. Copperway reads the schematic through `kicad-cli`. It stops if a part or a sheet of the schematic is missing from
-   the result. It places the parts of the pile around your parts and prints
-   `placed: <file> (W x H mm)`. If cut-outs divide the board into areas with narrow gaps between them, it keeps each
-   part in the area of its connections, and says so. It also names a part that did not fit there.
-2. The router runs on the GPU, or on the CPU if there is no GPU. It prints what it does: see
-   [Read the progress lines](#read-the-progress-lines).
-3. The router stops in one of three cases: all nets are routed, the result stops improving, or the time limit
-   (`--budget`, default 30 minutes for the whole run) is reached. Easy boards finish much sooner. If connections are open
-   and time is left, the router tries them again in other orders. It keeps the finished board unless a try connects more,
-   so such a run can take longer, but not longer than the time limit. Placement does not
-   use all of the budget: its optional iterations stop at 40 % of the time left, at most 10 minutes. On a large board
-   with a short budget (for example 5 minutes), the placement is then less refined and the router gets the time that
-   is left.
-4. KiCad's DRC checks the result. The run ends with a line such as
+1. Copperway reads the schematic through `kicad-cli`, and stops if a part or a sheet is missing from what comes back. It then places the pile
+   around your parts and prints `placed: <file> (W x H mm)`. If cut-outs divide the board into areas joined by narrow strips, it keeps each part
+   in the area its connections are in, tells you so, and names any part that wouldn't fit there.
+2. The router starts, on your graphics card if it can use it and otherwise on the CPU. It tells you what it's doing as it goes
+   ([how to read the progress lines](#read-the-progress-lines)).
+3. It stops when everything is routed, when it's no longer getting anywhere, or when it reaches the time limit (`--budget`, 30 minutes by
+   default for the whole run). Easy boards finish much sooner. If something is still unrouted and there's time left, it tries those connections
+   again in different orders and only swaps in the new version if it connects more. So a run like that takes longer, but still stays within
+   the limit.
+
+   Placement doesn't get all that time. Its optional improvement rounds stop after 40% of what's left, or 10 minutes at most. On a big board
+   with a short budget, 5 minutes for example, the placement will be rougher so that the router gets its share.
+4. KiCad's DRC checks the result, and the run ends with a line such as
    `BOARD CLEAN: <folder> (W x H mm, unrouted 0, DRV 0); report: <file>`.
-5. If the first attempt is not clean and time is left, Copperway places the parts again with more spacing and routes
-   again. It keeps the best attempt.
+5. If the first attempt isn't clean and there's time, Copperway places the parts again with more space between them, routes again, and keeps
+   whichever attempt is best.
 
 ### Stop a run early
 
-You can end the search before the time limit and keep the tracks that are finished.
+You can stop before the time limit and keep the tracks that are finished. Press **Stop** once on the web page, or **Ctrl+C** once on the
+command line.
 
-- On the web page, press **Stop** once.
-- On the command line, press **Ctrl+C** once.
-
-The router ends its search. It uses at most about 30 seconds more to settle the connections that still compete for space
-and to tidy the tracks. Then the run ends as always: it writes the board, KiCad checks it, and you get the report and the
-picture. The check can take some minutes on a large board. The result says that you stopped the run and how many
-connections are open:
+The router then takes up to about 30 seconds to settle the connections still competing for space and tidy up. After that it finishes as
+usual: it writes the board, KiCad checks it (which can take a few minutes on a big board), and you get the report and the picture. The result
+tells you that you stopped it, and how much is still open:
 
 ```
 You stopped the run while it was resolving conflicts. 12 connection(s) are open.
 ```
 
-- **To route the rest later**, route the board from the `best` folder and keep all tracks
-  ([Route a board that already has tracks](#route-a-board-that-already-has-tracks)).
-- **If the run has no tracks yet** (it reads the board or places the parts), there is no result to keep. The run says so
-  and ends. If an earlier attempt of the same run has a routed board, you get that one.
-- **To end the run at once**, press **End at once** on the page, or press **Ctrl+C** a second time. Then you get no result.
+To route the rest later, give Copperway the board from the `best` folder and keep all its tracks
+([how to do that](#route-a-board-that-already-has-tracks)).
 
-A stop never changes your own files.
+If it hasn't drawn any tracks yet, because it's still reading the board or placing parts, there's nothing to keep, and it says so. If an
+earlier attempt in the same run did produce a routed board, you get that one.
+
+If you want it to stop right now, press **End at once** on the page, or **Ctrl+C** a second time. You won't get a result. Either way, your
+own files are never changed.
 
 ### Start from a board of another tool
 
-`copperway auto` also takes a board file from Altium (`.PcbDoc`), Eagle (`.brd`), PADS (`.asc`),
-Allegro (`.brd`), EasyEDA (`.json` or `.zip`) or gEDA (`.pcb`). Copperway starts `kicad-cli pcb import` (KiCad 10 or
-newer) and writes the KiCad board to `<output folder>/import/`. Then it runs the normal flow on that board.
+`copperway auto` can also start from an Altium (`.PcbDoc`), Eagle (`.brd`), PADS (`.asc`), Allegro (`.brd`), EasyEDA (`.json` or `.zip`) or
+gEDA (`.pcb`) board. It uses `kicad-cli pcb import` (KiCad 10 or newer) to convert it, saves the KiCad board in `<output folder>/import/`,
+and carries on from there.
 
 ```bash
 copperway auto board.PcbDoc -o out/
 copperway import board.PcbDoc -o out/    # import and check only
 ```
 
-Read the warnings that Copperway prints after the import. Do this before you trust the result:
+Read the warnings it prints after the import before you trust the result.
 
-- **Design rules.** KiCad usually writes no net classes and no board minimums. If the imported board has tracks and
-  vias, Copperway takes the track width, via size and clearance from them and prints one line that says so (see
-  [Where the design rules come from](#where-the-design-rules-come-from)). On a board with no copper, it uses its own
-  defaults (0.2 mm clearance, 0.25 mm track, 0.6 mm via with a 0.3 mm hole) and says so. A board drawn at 0.127 mm
-  then gets a clearance that is too large. Put a `.kicad_pro` file with the right rules next to the imported board
-  before you route.
-- **Outline and nets.** Copperway warns when the board has no outline on `Edge.Cuts` or no nets.
-- **Layers.** It warns about items on an undefined layer. KiCad cannot run DRC on these.
-- **Formats.** Allegro, EasyEDA and gEDA work through KiCad's automatic format detection, which the KiCad help does
-  not list. Treat them as experimental. A zip file with several EasyEDA Pro boards fails: import one board at a time.
+- **Design rules** are the big one. KiCad usually brings over no net classes and no board minimums. If the imported board has tracks and vias,
+  Copperway takes its track width, via size and clearance from those and prints a line saying so (see
+  [where the design rules come from](#where-the-design-rules-come-from)). If there's no copper, it falls back on its own defaults (0.2 mm
+  clearance, 0.25 mm track, 0.6 mm via with a 0.3 mm hole) and says that too. A board drawn at 0.127 mm then gets far too much clearance. To
+  avoid that, put a `.kicad_pro` file with the right rules next to the imported board before you route.
+- **Outline and nets:** you get a warning if there's no outline on `Edge.Cuts`, or no nets.
+- **Layers:** you get a warning about anything on an undefined layer, because KiCad can't run its DRC on those.
+- **Formats:** Allegro, EasyEDA and gEDA rely on KiCad detecting the format by itself, which its own help doesn't mention. Treat them as
+  experimental. A ZIP with several EasyEDA Pro boards in it fails, so import one board at a time.
 
-The import report is in `<output folder>/import/import_report.json`. An import is not a proof that the geometry is
-correct: compare the board with the original in KiCad.
+The full import report is in `<output folder>/import/import_report.json`. A successful import doesn't prove that every shape came across
+correctly, so compare the board with the original in KiCad.
 
 ### Route a board that already has tracks
 
-You can give Copperway a board that you placed yourself (`.kicad_pcb`), with some tracks already routed. Copperway then
-routes only. By default it keeps all existing tracks, arcs and vias. They are "kept copper".
+If you give Copperway a board you've placed yourself (`.kicad_pcb`), it only does the routing. Any tracks, arcs and vias already on it stay by
+default. We call that "kept copper".
 
 ```bash
 copperway auto "/mnt/c/Users/you/Documents/KiCad/board/board.kicad_pcb" -o ~/out/board
 ```
 
-- The router does not move, cut or remove kept copper. Other nets keep their clearance from it.
-- Pads that kept copper already joins count as connected. The router routes only what is missing, from the pads
-  or from the open ends of the kept tracks.
-- If kept copper blocks a connection, that connection stays open. Move or delete the blocking track in KiCad, then run
-  again.
-- If you routed one net of a differential pair (for example `USB_D+`) and not the other, the router routes the other
-  net beside your tracks, on its own side, at the pair's gap. Then it connects the rest as usual.
+- Kept copper is never moved, cut or removed, and other nets keep their distance from it.
+- Pads it already joins count as connected. The router only adds what's missing, starting from the pads or from the loose ends of your tracks.
+- If a kept track is in the way of a connection, that connection stays open. Move or delete the track in KiCad and run again.
+- If you've routed only one half of a differential pair (say `USB_D+`), the router runs the other half beside your tracks, on its own side, at
+  the pair's gap. After that it connects the rest as usual.
 
-To keep only some tracks, lock them in KiCad (select them and press **L**), then run with `--keep-tracks locked`. The
-router keeps the locked tracks and vias and replaces all others. `--rip-existing` does the same.
+To keep only some of the tracks, lock those in KiCad (select them and press **L**) and run with `--keep-tracks locked`. Everything else gets
+replaced. `--rip-existing` does the same thing.
 
-A teardrop is extra copper where a track meets a pad or a via. KiCad stores it as a small zone with a teardrop
-attribute. The router removes the teardrops of the tracks that it removes, and keeps those of the tracks that stay. KiCad
-makes new teardrops when it checks the routed board, if the settings of the board ask for them. If the router could not run
-that check, it says so: then open the output in KiCad and choose **Edit** > **Edit Teardrops...**.
+Teardrops, the little flares of copper where a track meets a pad or via, are handled for you. When a track goes, its teardrops go with it.
+KiCad makes new ones when it checks the routed board, if your board settings ask for them. If that check couldn't run, the router says so,
+and you can add them yourself with **Edit** > **Edit Teardrops...**.
 
 ```bash
 copperway auto "/mnt/c/Users/you/Documents/KiCad/board/board.kicad_pcb" --keep-tracks locked -o ~/out/board
 ```
 
-The [web page](#option-a-the-web-page-and-one-icon) has the same choice. Pick a board file that has tracks. An option
-named "Tracks already on the board" appears. Choose **Keep all tracks** (the default) or **Keep locked tracks only**.
+The [web page](#option-a-the-web-page-and-one-icon) offers the same choice. Pick a board that has tracks and you'll see "Tracks already on the
+board", with **Keep all tracks** (the default) and **Keep locked tracks only**.
 
 ### Route only some nets
 
-Many designers route the critical nets by hand and give the rest to the router. Critical nets are, for example, a crystal,
-a USB pair or a motor supply. Two options choose the nets of a run on a placed board:
+A common way to work is to route the fussy nets by hand (a crystal, a USB pair, a motor supply) and leave the rest to the router. Two options
+let you choose the nets, on a board that's already placed:
 
 - `--only-nets PATTERN` routes only the nets that match.
-- `--skip-nets PATTERN` leaves the nets that match out, and routes the rest.
+- `--skip-nets PATTERN` leaves out the nets that match, and routes everything else.
 
-**Critical nets by hand, then the rest.** In this example, the critical nets are the USB pair and the crystal:
+**Fussy nets by hand, then the rest.** Say those are the USB pair and the crystal:
 
 1. Route the USB pair and the crystal in KiCad, and save the board.
-2. Route the other nets. The router keeps your tracks and routes around them:
+2. Let the router do the others. It keeps your tracks and goes round them:
 
    ```bash
    copperway auto board.kicad_pcb --skip-nets "USB_D*" --skip-nets "XTAL*" -o ~/out/rest
    ```
 
-3. Check the whole board. The run in step 2 did not route all the nets, so it never says that the board is ready:
+3. Check the whole board. Step 2 didn't route everything, so it will never tell you the board is ready:
 
    ```bash
    copperway verify ~/out/rest/best/board.kicad_pcb --strict
    ```
 
-If your critical nets are complete, you can also run step 2 without `--skip-nets`. The router then finds nothing to add
-to them, and its result is about the whole board. Use `--skip-nets` when a net must not get a new track, for example
-because you want to finish it yourself.
+If your own nets are completely finished, you can also leave out `--skip-nets`. The router finds nothing to add to them, and its verdict then
+covers the whole board. Use `--skip-nets` when a net mustn't get any new tracks, perhaps because you want to finish it yourself.
 
-**One group at a time.** Give the result of each run to the next run. The last run has no option, so it checks the whole
-board:
+**One group at a time.** Feed the result of each run into the next. The last run has no net options, so it checks the whole board:
 
 ```bash
 copperway auto board.kicad_pcb --only-nets "SPI_*" --only-nets "class:Power" -o ~/out/one
 copperway auto ~/out/one/best/board.kicad_pcb -o ~/out/two
 ```
 
-How to write a pattern:
+Writing patterns:
 
-- Give the net name as KiCad shows it, with the sheet path, for example `/usb/D+`. Large and small letters are different.
-- `*` stands for any text and `?` for one character. Put the pattern in quotes.
-- `class:NAME` takes all nets of a net class.
-- Repeat the option for each pattern. For a name that starts with a minus sign, write `--only-nets=-5V`.
-- A pattern that matches no net stops the run. The message gives similar names.
+- Use the net name as KiCad shows it, including the sheet path, such as `/usb/D+`. Capitals matter.
+- `*` matches any text and `?` matches one character. Put the pattern in quotes.
+- `class:NAME` picks every net in a net class.
+- Repeat the option for each pattern. If a name starts with a minus sign, write `--only-nets=-5V`.
+- If a pattern matches nothing, the run stops and suggests similar names.
 
 What happens to the copper:
 
-- **Other nets.** All their tracks and vias stay, also the unlocked ones. The router routes around them.
-- **Chosen nets.** Their tracks stay too, and the router adds only what is missing. To route these nets again from the
-  start, add `--keep-tracks locked`. This replaces the unlocked tracks and vias of the nets that you chose, and of no other net.
-- **Pours of other nets.** The outline of a pour stays, and KiCad fills it again around the new tracks. A new track can cut such
-  a pour in two. The router does not repair it, because that needs new copper on a net that you left out. The result says
-  how many connections opened in this way. Route that net in a later run.
-- **Differential pairs.** The router routes both nets of a pair together. If you choose one, it also routes the other,
-  and prints a line that says so. If you leave out only one, the run stops. Leave out both, or neither.
+- **Nets you left out** keep all their tracks and vias, locked or not. The router goes round them.
+- **Nets you chose** keep their tracks too, and get only what's missing. To route them from scratch, add `--keep-tracks locked`. That replaces the
+  unlocked tracks and vias of the nets you chose, and nobody else's.
+- **Pours of the other nets** keep their outline, and KiCad refills them around the new tracks. A new track can split such a pour in two. The
+  router won't fix that, because it would mean adding copper to a net you left out. It tells you how many connections opened up that way, so
+  you can route that net in a later run.
+- **Differential pairs** are always routed together. If you choose one half, the other comes along, and a line tells you so. If you leave out just
+  one half, the run stops: leave out both or neither.
 
-The result has two parts: first the chosen nets, then the whole board. See [Open the result](#3-open-the-result).
+The result covers the nets you chose first and then the whole board. See [open the result](#3-open-the-result).
 
 ### Where the design rules come from
 
-The GPU router takes its rules from the first of these that applies:
+The router uses the first of these that applies:
 
 1. A rules file that you give with `-c`.
 2. The project: the `.kicad_pro` file (net classes and board minimums) and the `.kicad_dru` file next to the board.
@@ -295,22 +282,22 @@ The GPU router takes its rules from the first of these that applies:
    via size and the smallest gap that the designer used, and prints one line that says so.
 4. The router's own defaults: 0.2 mm clearance, 0.25 mm track, 0.6 mm via with a 0.3 mm hole.
 
-The fab minimums (`--fab`) are a floor for every value. Give `--rules-from-copper off` to skip step 3. In step 3, the
-output board carries the rules that the router used: it writes them into the `.kicad_pro` next to the output board. KiCad's
-design rule check and your own check in KiCad then use the same values. The router never changes your input file. The values are
-in `rules_from_copper` of `report.json`. The details are in
-[Rules from the existing copper](REFERENCE.md#rules-from-the-existing-copper).
+Whatever it finds, nothing goes below the fab's minimums (`--fab`). To skip step 3, add `--rules-from-copper off`.
+
+When step 3 is used, the rules are also written into the `.kicad_pro` next to the output board, so that KiCad's check and your own use the same
+values. Your input file isn't changed. You'll find the values under `rules_from_copper` in `report.json`, and the details in
+[rules from the existing copper](REFERENCE.md#rules-from-the-existing-copper).
 
 ### Give rules that KiCad does not hold (rules file)
 
-Put most rules in KiCad: net classes, board minimums and custom rules. Copperway reads them. Use a rules file for what
-KiCad cannot hold: a current, a voltage, an impedance, or a group of nets of equal length. Give it with `-c`:
+Most rules belong in KiCad: net classes, board minimums and custom rules. Copperway reads all of those. A rules file is for the things
+KiCad has no place for, such as a current, a voltage, an impedance, or a group of nets that should be the same length. Pass it with `-c`:
 
 ```bash
 copperway auto board.kicad_pcb -c rules.yaml -o ~/out/board
 ```
 
-Example `rules.yaml`. All keys are optional. A pattern uses `*` and `?` as in KiCad.
+Here is an example `rules.yaml`. Every key is optional, and patterns use `*` and `?` as in KiCad.
 
 ```yaml
 fab: {profile: pcbway, outer_copper_mm: 0.035, dielectric_h_mm: 0.2, er: 4.5}
@@ -341,26 +328,26 @@ What the router does with each key:
 | `fab` | `profile` selects the fab when you do not give `--fab`. The other values feed the widths and clearances above |
 | `via_necks` | A via of another net may cut a hole in the net's pour (a bus) only where at least `min_mm` of copper stays across the bus. See [Via necks](#via-necks) |
 
-The run stops before it routes if the file has a problem. It names each problem, for example
+If there's a mistake in the file, the run stops before routing and names each problem, for example
 `rules.yaml: nets."+12V".widht_mm: unknown key` or `rules.yaml: net_pattern MOTR_*: matches no net`.
 
-The router writes the file's rules into the project of the output: a net class `prt_*` for each set of values, and the
-keep-aways and length groups as custom rules in the `.kicad_dru`. So KiCad shows the rules and its DRC checks them.
-Your input files do not change. Copy the `.kicad_pro` and `.kicad_dru` back with the board, or KiCad uses the old
-rules. The report has the details in `rule_audit.rules_file` and `rules_file`.
+The rules also go into the output project: a net class `prt_*` for each set of values, and the keep-aways and length groups as custom rules in
+the `.kicad_dru`. That way KiCad shows them and its DRC checks them. Your input files stay as they were, so when you copy the board back, copy
+the `.kicad_pro` and `.kicad_dru` too. Otherwise KiCad carries on with the old rules. The report has the details under
+`rule_audit.rules_file` and `rules_file`.
 
-Without `-c`, the router reads one rule from your net names: a voltage above 30 V. A net named `+48V` gets the clearance that
-IPC-2221B table B2 gives for 48 V (0.6 mm), if its KiCad net class gives less. The router prints a line for each such
-net, for example `rule from the net name: +48V gets 0.6 mm clearance`, and writes the rule into the output project as
-above. Give `-c none` to use only the KiCad rules. `infer-constraints` guesses more from names (power widths, pairs,
-keep-aways). To see all the guesses, run `copperway infer-constraints board.kicad_pcb`. Check the file that it writes,
-then give it with `-c`.
+Even without `-c`, the router reads one thing from your net names: voltages above 30 V. A net called `+48V` gets the clearance that IPC-2221B
+table B2 gives for 48 V (0.6 mm), if its KiCad net class asks for less. You'll see a line for each one, such as
+`rule from the net name: +48V gets 0.6 mm clearance`, and the rule goes into the output project as above. `-c none` turns this off.
+
+`copperway infer-constraints board.kicad_pcb` guesses a lot more from the names, such as power widths, pairs and keep-aways, and writes it to a
+file. Read that file through before you pass it with `-c`. They're guesses.
 
 #### Via necks
 
-A bus is a wide pour that carries a large current, for example a motor supply. Each via of another net that goes
-through the bus cuts a hole in it: the via and its clearance. Two vias side by side can leave too little copper. A
-`via_necks` entry sets the copper that must stay across the bus.
+A bus is a wide pour that carries a lot of current, such as a motor supply. Every via from another net that goes through it punches a hole
+in it, clearance included. Two of those side by side can leave a dangerously thin neck of copper. A `via_necks` entry says how much has
+to be left.
 
 | Field | Meaning |
 |---|---|
@@ -371,27 +358,28 @@ through the bus cuts a hole in it: the via and its clearance. Two vias side by s
 | `probe_mm` | The router also measures this far to each side of the via. Default 0.3 |
 | `window` | `[x0, y0, x1, y1]` in mm: only the bus inside this box counts, and only vias inside it are checked |
 
-The router keeps vias of other nets out of the places where one via alone leaves too little copper. After routing, it
-checks all vias. If two vias together leave too little, it routes one of their connections again. A connection that
-still breaks the rule stays open. The measure uses the pour fills of the input board, so fill the pours in KiCad
-(press B) before you route. An unfilled pour gives a warning, and the router then measures its outline. KiCad has no
-such rule, so its DRC does not check it. The report gives the result in `rules_file.checks.via_necks`.
+The router stays away from places where a single via would already leave too little copper. After routing, it checks all the vias together. If
+two of them leave too little between them, it routes one of those connections again, and leaves it open if it still breaks the rule.
+
+It measures the filled pours on your input board, so press **B** in KiCad to fill them before you route. If a pour isn't filled, you get a
+warning and the router measures its outline instead. KiCad has no rule like this, so its DRC won't check it. The result is under
+`rules_file.checks.via_necks` in the report.
 
 #### Guides
 
-`--guides guides.yaml` steers single nets: `order` routes a net first, `lock_on_success` also holds it once it is
-routed, `corridors` (a polygon on one copper layer) and `via_regions` (a circle) make the net cheaper inside them.
-`mode_pref`, `anchors` and `weights` are refused: the GPU router has no shove mode, and no router used the other two.
+`--guides guides.yaml` lets you steer individual nets. `order` routes a net first, and `lock_on_success` also holds on to it once it's
+routed. `corridors` (a polygon on one copper layer) and `via_regions` (a circle) make it cheaper for the net to stay inside them.
+
+`mode_pref`, `anchors` and `weights` are refused. This router has no shove mode, and nothing ever used the other two.
 
 #### Route again with `revise`
 
-`copperway revise ~/out/board --guides guides.yaml` routes the result of an earlier run again with your guides. The
-tracks of the guided nets go, the other tracks stay. The result is in `~/out/board/revise-<N>/best/`.
+`copperway revise ~/out/board --guides guides.yaml` takes an earlier result and routes the guided nets again. Their tracks go, everybody else's
+stay. Look for the result in `~/out/board/revise-<N>/best/`.
 
 ### Read the progress lines
 
-Each line starts with the elapsed time and the time limit. Then it gives the stage, the state and the next step. The web
-page shows the same text. For example:
+Each line shows the time so far, the time limit, what's happening, and what comes next. The web page shows the same text. For example:
 
 ```
 [2:10 of 10:00] Resolving conflicts: 112 of 125 connections settled, 13 still competing for space.
@@ -406,35 +394,35 @@ page shows the same text. For example:
 | Finishing | The router straightens tracks and removes vias that are not needed |
 | Checking | KiCad runs its DRC on the new board |
 
-- A connection is **settled** when it has a path that no other net needs. A connection that competes for space has a
-  path, but it is not finished.
-- In the first pass, a connection that is **tried** has had its turn. It can still compete for space or have no path.
-- `Still working` means that Copperway is busy and has no new count. Only the time is new.
-- A log file gets fewer lines than a terminal.
-- The number of settled connections can go down for a time. One moved track can get in the way of another. For this
-  reason Copperway does not show a percentage or the time left.
-- Placement and the final checks can finish after the time limit.
-- The router counts the connections that it plans. The final `unrouted` number comes from KiCad, which also counts
-  connections through the pours. The two numbers can differ.
+A connection is **settled** once it has a path nobody else wants. Until then it's competing for space: it has a path, but another net is using
+part of it. In the first pass, **tried** only means that a connection has had its turn.
 
-Options for this run:
+The number of settled connections sometimes goes down. Moving one track can put it in somebody else's way, and then that one has to be sorted
+out too. That's also why there's no percentage or time remaining: we'd be making it up.
 
-- `--layers 4` sets four copper layers. Use it only for a schematic without `--frame`. Otherwise Copperway uses the
-  layer count of the frame.
-- `--both-sides` allows parts on the bottom of a board whose outline Copperway sizes.
-- `--hint` treats your frame as a starting point. Copperway places your passives and single-pin helpers again. Your
-  unlocked parts can move. Lock connectors and other parts that must fit the enclosure. The outline stays fixed.
-- Only add `--allow-outline-growth` with `auto --frame --hint` if a larger rectangular board will fit.
-  Review `outline_delta_mm` and the final Edge.Cuts shape in KiCad.
-- `--fab jlcpcb|pcbway|none` selects the fab whose minimum sizes the router keeps (default `jlcpcb`).
+`Still working` means that Copperway is busy but has no new count to show. Placement and the final checks can run past the time limit. Log files
+get fewer lines than a terminal does.
+
+The router counts the connections it planned. The final `unrouted` number comes from KiCad, which also counts connections made by pours, so the
+two can differ.
+
+Some useful options:
+
+- `--layers 4` gives you four copper layers. Only use it for a schematic without `--frame`. With a frame, the frame decides.
+- `--both-sides` allows parts on the bottom, on boards where Copperway chooses the outline.
+- `--hint` treats your board as a starting point. Copperway places your passives and single-pin helpers again and may move any part that isn't
+  locked, so lock your connectors and anything else that has to fit the enclosure. The outline doesn't change.
+- `--allow-outline-growth` (together with `auto --frame --hint`) lets the board get bigger. Only use it if a larger rectangle would really fit,
+  and check `outline_delta_mm` and the final Edge.Cuts shape in KiCad afterwards.
+- `--fab jlcpcb|pcbway|none` says whose minimum sizes to respect (default `jlcpcb`).
 
 ## 3. Open the result
 
 1. Open `~/out/board/best/board.kicad_pcb` in KiCad 10. In Windows Explorer, the Linux folder is
    `\\wsl.localhost\<distro>\home\<you>\out\board\best`.
-2. If the pour looks empty, press **B** to refill the pours.
-3. Look at the board in the 2D editor and in the 3D viewer (*View > 3D Viewer*). Check parts, outline and silkscreen.
-4. Read the report in words:
+2. If the pour looks empty, press **B** to refill it.
+3. Have a good look, in the 2D editor and the 3D viewer (*View > 3D Viewer*). Are the parts, outline and silkscreen what you expected?
+4. Read the report:
 
    ```bash
    copperway report ~/out/board
@@ -451,76 +439,71 @@ Options for this run:
 | `CHOSEN NETS INCOMPLETE; ...` | Some connections of the nets that you chose are not made. See section 5 |
 | `INCOMPLETE` | Some connections are not made. `unrouted` gives the count, and each `open:` line names one. See section 5 |
 
-`out/report.json` gives the same result as `connected`, `router_clean` and `board_clean`. `out/best/report.json`
-adds `skipped_rules`, `quality` and `geometry`. The [reference](REFERENCE.md#reportjson) explains each field.
+`out/report.json` has the same verdict as `connected`, `router_clean` and `board_clean`. `out/best/report.json` adds `skipped_rules`,
+`quality` and `geometry`. The [reference](REFERENCE.md#reportjson) explains every field.
 
 ## 4. What the warnings mean
 
-When you start from a schematic, `place` and `auto` check the written board in KiCad.
-An open connection is normal before routing. A short between a movable capacitor and a
-fixed connector can be fixed by moving the capacitor, so `auto` skips that placement and
-can try another. It also skips placements with unplaced parts or missing footprint assignments.
-An unavailable or unreadable KiCad check stops the attempt.
+If you start from a schematic, KiCad checks the placed board before any routing happens. Open connections are normal at that point. A
+short circuit isn't, but if moving a part would fix it (a capacitor sitting too close to a fixed connector, say), `auto` skips that
+placement and can try another. It does the same when parts are unplaced or footprints are missing. If KiCad's check can't run or can't be read,
+the attempt stops.
 
-A conflict between fixed parts, an error inside one footprint, a footprint type mismatch
-or a starved thermal stays in the report and allows routing to continue. Check
-`kicad_check.blocking_error_counts` and `kicad_check.nonblocking_error_counts` in
-`placement.json` or the attempt in `report.json`. The full `kicad_check.errors` list includes
-item details. `place` exits with 2 for a blocked placement and 1 if checking failed.
-Exit 0 can still leave board errors. Review the final DRC and run `copperway verify --strict`
-on the routed board before fabrication.
+Some problems can't be fixed by moving things: two fixed parts in each other's way, an error inside one footprint, a footprint of the wrong
+type, or a pad with too few links to its pour. Those go in the report, and routing carries on. Look at `kicad_check.blocking_error_counts` and
+`kicad_check.nonblocking_error_counts` in `placement.json`, or under the attempt in `report.json`. The full list with the details is in
+`kicad_check.errors`.
 
-For example, with 0.2 mm Default clearance and a 0.5 mm Power class, a Power pad needs
-at least 0.5 mm to a pad on a different net. Other signal pads on the same component can
-still use their own spacing. If a net belongs to several classes, the class with priority
-sets the clearance, as in KiCad. Keep the matching `.kicad_pro` beside the schematic.
+`place` exits with 2 if the placement was blocked and 1 if the check failed. Exit 0 can still leave errors on the board, so look at the final
+DRC and run `copperway verify --strict` on the routed board before you have it made.
 
-- **`skipped_rules` is not empty.** Your `.kicad_dru` or Board Setup asks for something the router does not do. An
-  example is a rule that applies only inside an area. The list says which rules. The DRC after the run shows whether it
-  matters. Details: [DRU audit](design/DRU_AUDIT.md).
-- **`skipped_rules` says "Write A.NetName in the rule".** KiCad 10 never finds `A.Net == 'name'` true, so its DRC does
-  not test that rule. The router keeps the rule. Change `A.Net` to `A.NetName` in the `.kicad_dru`, and KiCad tests it too.
-- **`kicad_cli.by_type` lists types such as `silk_overlap`, `silk_over_copper` or `lib_footprint_issues`.** The list
-  counts warnings and errors. The count `errors` decides `board_clean`. Silkscreen overlaps are cosmetic: move or hide
-  a label. `lib_footprint_issues` comes only from `copperway verify`: a footprint differs from the library copy, or its
-  library is not in your table.
-- **`courtyards_overlap` or `copper_edge_clearance`.** Two parts are too close, or copper is too close to the edge.
-  Move the part, make the outline larger, and run again.
-- **`unplaced` is not empty.** Those parts did not fit, and Copperway did not route that attempt. Make the outline
-  larger, move large parts, or try `--hint`.
-- **`netclass_wider` and `narrower_than_designer` in `quality`.** They show which nets were routed at which width,
-  compared with their net class or with the board you gave. Check power nets by eye. A thin track on a supply is a
-  risk.
-- **`note: ... via(s) are smaller than their net class asks`.** With the normal size, the search had left
-  these connections open. The vias keep the minimums of
-  your project and of the fab. If you do not want them, raise the minimum via size in *Board Setup > Design Rules > Constraints* and
-  run again. See [Smaller vias](REFERENCE.md#smaller-vias).
-- **`must`, `cost` and `should` from `copperway verify`.**
-  - `must`: your fab cannot build the board (tracks or vias below its minimum).
-  - `cost`: the fab can build it for an extra charge (small vias).
-  - `should`: layout advice, for example a decoupling capacitor far from its chip pin.
+Clearances can surprise you here. Say `Default` asks for 0.2 mm and your Power class for 0.5 mm. A Power pad then needs at least 0.5 mm to
+any pad on another net, while signal pads on the same part can still use their own spacing. If a net is in several classes, the one with
+priority decides, as in KiCad. Keep the matching `.kicad_pro` next to the schematic.
 
-  Run the check with your fab: `copperway verify ~/out/board/best/board.kicad_pcb --fab jlcpcb` (or `pcbway`, `none`).
+- **`skipped_rules` isn't empty.** Your `.kicad_dru` or Board Setup asks for something the router can't do, such as a rule that only applies in
+  one area. The list says which rules those are, and the DRC afterwards shows whether it mattered. There's more in the
+  [DRU audit](design/DRU_AUDIT.md).
+- **`skipped_rules` says "Write A.NetName in the rule".** KiCad 10 never finds `A.Net == 'name'` true, so its DRC quietly ignores that rule. The
+  router does follow it. Change `A.Net` to `A.NetName` in the `.kicad_dru` and KiCad will test it too.
+- **`kicad_cli.by_type` lists things like `silk_overlap`, `silk_over_copper` or `lib_footprint_issues`.** That list mixes warnings and errors.
+  Only `errors` decides `board_clean`. Overlapping silkscreen is cosmetic, so move or hide a label. `lib_footprint_issues` only comes from
+  `copperway verify`, and means that a footprint differs from the library copy or its library isn't in your table.
+- **`courtyards_overlap` or `copper_edge_clearance`.** Two parts are too close together, or copper is too close to the edge. Move the part, or make
+  the outline bigger, and run again.
+- **`unplaced` isn't empty.** Those parts didn't fit, so that attempt wasn't routed. Make the outline bigger, move the large parts, or try
+  `--hint`.
+- **`netclass_wider` and `narrower_than_designer` in `quality`** show which nets came out at which width, compared with their net class or the board
+  you supplied. Look at the power nets yourself. A thin track on a supply is a risk.
+- **`note: ... via(s) are smaller than their net class asks`.** With the normal size, those connections would have stayed open. The smaller vias
+  still respect your project's and your fab's minimums. If you don't want them, raise the minimum via size in
+  *Board Setup > Design Rules > Constraints* and run again. See [smaller vias](REFERENCE.md#smaller-vias).
+- **`must`, `cost` and `should` from `copperway verify`:**
+  - `must`: your fab can't make this board (tracks or vias below its minimum).
+  - `cost`: it can, but will charge extra (small vias).
+  - `should`: layout advice, such as a decoupling capacitor that's a long way from its chip pin.
+
+  Run it with your own fab: `copperway verify ~/out/board/best/board.kicad_pcb --fab jlcpcb` (or `pcbway`, `none`).
 
 ## 5. Finish a missing connection by hand
 
-Dense boards often end with a few open connections. To close them in KiCad:
+A crowded board often ends with a few connections missing. You can finish those in KiCad.
 
-1. Run `copperway report ~/out/board`. Each `open:` line gives the net, the two ends and their positions in mm. The web
-   page shows the same list. For example:
+1. Run `copperway report ~/out/board`. Each `open:` line gives the net, its two ends and their positions in mm. The web page shows the same
+   list. For example:
 
    ```
    why:     1 no room between other nets
    open:    VCC: D4 pad 1 at (107.95, 111.89) mm to D2 pad 1 at (107.95, 118.24) mm (other nets hold the room)
    ```
 
-   The `why:` line counts the reasons. See [What to do for each reason](#what-to-do-for-each-reason).
+   The `why:` line counts the reasons, and [the table below](#what-to-do-for-each-reason) says what to do about each.
 
-2. Open the board. Run *Inspect > Design Rules Checker* and press *Run DRC*. Look at the **Unconnected items** list.
-   Click an entry to jump to it. The ratsnest line shows which two pads are not joined.
-3. Select the interactive router (*Route > Route Single Track*, key **X**). Click the first pad, then the other pad.
-   If a part or track blocks the way, move it first. Or finish on another layer with a via: press **V** while you route.
-4. Run the DRC again until it shows no errors and no unconnected items.
+2. Open the board, run *Inspect > Design Rules Checker* and press *Run DRC*. Click an entry under **Unconnected items** to jump to it. A thin
+   ratsnest line shows the two pads that need joining.
+3. Pick the interactive router (*Route > Route Single Track*, key **X**), then click the first pad and the second. If a part or track is in the
+   way, move it first, or press **V** while routing to drop a via and carry on on another layer.
+4. Run the DRC again, until there are no errors and nothing unconnected.
 
 ### What to do for each reason
 
@@ -537,29 +520,28 @@ Dense boards often end with a few open connections. To close them in KiCad:
 | Removed for a rule | The path broke a `via_necks` rule | Change the rule, or move parts away from the bus |
 | Joined by the router, open in KiCad | The router counts on a pour that does not reach the pad. Tracks often cut the pour into pieces | Refill the pours (press **B**), then add a via or a short track to the main part of the pour |
 
-`open_reasons` in `report.json` has the details: the place, the obstacles or nets in the way, and the rule that would open
-a closed pad. The [reference](REFERENCE.md#reasons-for-open-connections) lists the fields.
+`open_reasons` in `report.json` goes further: where it is, what's in the way, and which rule would open up a closed pad. The
+[reference](REFERENCE.md#reasons-for-open-connections) lists the fields.
 
-If many connections are open, fix the placement instead of the tracks. Make the outline larger, move one or two big
-parts, and run Copperway again into a new folder. A second run with `--hint` lets Copperway rearrange more parts.
+If a lot of connections are open, don't fight the tracks. The placement is probably too tight. Make the outline bigger, move one or two of the
+large parts, and run again into a new folder. A second run with `--hint` lets Copperway rearrange more of the parts for you.
 
 ## 6. Before you order
 
-1. Run KiCad's DRC. It must show no errors and no unconnected items.
-2. Check that the result does not say `NOT READY TO ORDER`. Run `copperway verify --fab <your fab>`. It must show no
-   `must` entries. The router keeps its tracks and vias within the minimum sizes of the fab (`jlcpcb` is the default;
-   `pcbway` and `none` are the other choices) and measures the written board. A violation marked `input` comes from
-   your footprints, pours or board rules. Copperway never edits those. Change them in KiCad.
-3. Look at the 3D view and at each layer. Check connector positions and orientation against your enclosure.
-4. Check power tracks and all tracks that carry current by eye. The router does not know currents.
-5. Make the manufacturing files with KiCad (*File > Fabrication Outputs*). View the Gerber files in a viewer.
+1. Run KiCad's DRC. There should be no errors and nothing unconnected.
+2. Make sure the result doesn't say `NOT READY TO ORDER`. Run `copperway verify --fab <your fab>` and check that there are no `must` entries. The
+   router keeps its own tracks and vias within the fab's minimum sizes (`jlcpcb` by default, or `pcbway` or `none`) and measures the finished
+   board. Anything marked `input` comes from your footprints, pours or board rules. Copperway never edits those, so change them in KiCad.
+3. Go through the 3D view and every layer. Do the connectors sit where the enclosure expects them, facing the right way?
+4. Look at every track that carries real current. The router doesn't know what your currents are.
+5. Make the manufacturing files in KiCad (*File > Fabrication Outputs*) and open the Gerbers in a viewer.
 
-The output of Copperway is a good first draft that the DRC has checked. It is not a reviewed design. If the board
-matters, ask an experienced designer to look at it.
+What you get from Copperway is a good first draft that has passed the DRC. Nobody has reviewed the design. If the board matters, ask an
+experienced designer to look at it.
 
 ## If it did not work
 
-Read the [troubleshooting table](REFERENCE.md#troubleshooting). Run these two checks first:
+Run these two checks first, then look through the [troubleshooting table](REFERENCE.md#troubleshooting):
 
 ```bash
 copperway check-env                                 # kicad-cli and the torch device
