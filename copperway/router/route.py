@@ -137,7 +137,7 @@ NUDGE_MAX = 8  # a stalled negotiation with at most this many conflicts left get
 FOOT_CORE = os.environ.get("COPPERWAY_FOOT", "1") != "0"  # footprints in the compiled core (_foot_core)
 TRACE = None  # optional callable(stage, router): per-round snapshots for the demo animation (docs/demo)
 RIP_LIMIT = 3  # legalisation: how often one connection may be ripped for another
-NEGOTIATE = float(os.environ.get("COPPERWAY_NEGOTIATE", "0.8"))  # share of the budget for the negotiation: the steps after it get the rest (#93)
+NEGOTIATE = 0.6  # share of the budget for the negotiation. The steps after it get the rest: they bring more for each second (#93)
 ROUND_CUT = 0.9  # share of the budget after which a negotiation round stops between two batches (it ends at NEGOTIATE between rounds)
 RETRY_BEFORE = 0.5  # share of the budget after which no new negotiation starts on what is left unrouted
 LAST_TRY = 0.05  # share of the budget that the last try of the open connections may take (_last_try)
