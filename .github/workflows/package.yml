@@ -1,0 +1,127 @@
+# Builds the ZIP file of a release, then installs it on fresh Windows and Linux machines and routes the sample board.
+# It publishes nothing. To make a release, download the file "copperway-zip" of a green run and attach it by hand.
+name: package
+
+on:
+  push:
+    branches: ["release-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: search core (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-latest]  # ubuntu-22.04: an older glibc, so the file also loads on older systems
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false  # the kernels go into the file as they are, so keep LF
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          python -m pip install -q "maturin>=1.16,<2"
+          cd rust/pcbroute-core && maturin build --release --locked --out ../../wheels
+      - name: Check that it loads and matches the sources
+        run: |
+          ls -l wheels
+          python scripts/amd_session.py --check-wheel wheels/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ runner.os }}
+          path: wheels/*.whl
+          if-no-files-found: error
+
+  zip:
+    needs: core
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-*
+          merge-multiple: true
+          path: wheels
+      - name: Make the ZIP file
+        run: |
+          v=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          test "$(ls wheels/*win_amd64.whl | wc -l)" = 1 && test "$(ls wheels/*manylinux*x86_64.whl | wc -l)" = 1
+          git archive --format=zip -o copperway.zip --prefix="copperway-$v/wheels/" \
+            $(for w in wheels/*.whl; do echo "--add-file=$w"; done) --prefix="copperway-$v/" HEAD
+          sha256sum copperway.zip | tee copperway.zip.sha256
+          ls -l copperway.zip; unzip -l copperway.zip | grep -E "wheels|Start-copperway|LICENSE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: copperway-zip
+          path: |
+            copperway.zip
+            copperway.zip.sha256
+          if-no-files-found: error
+
+  windows:
+    name: install and route on fresh Windows
+    needs: zip
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: copperway-zip
+      - name: Install KiCad 10
+        shell: pwsh
+        run: |
+          choco install kicad --version-range "[10.0,11.0)" -y --no-progress --limit-output
+          if (-not (Test-Path "$env:ProgramFiles\KiCad\10.0\bin\kicad-cli.exe")) { choco install kicad -y --no-progress --limit-output }
+          & "$env:ProgramFiles\KiCad\10.0\bin\kicad-cli.exe" --version
+      - name: Extract and set up, as a user would
+        shell: powershell
+        run: |
+          Expand-Archive copperway.zip "$env:USERPROFILE\Downloads\copperway"
+          cd (Get-ChildItem "$env:USERPROFILE\Downloads\copperway" -Directory)[0].FullName
+          Measure-Command { cmd /c "Start-copperway.cmd -Yes -NoStart < NUL" | Out-Host } | Select-Object TotalSeconds
+          if (-not (Test-Path "$env:USERPROFILE\copperway\setup-complete.txt")) { throw 'the setup did not finish' }
+      - name: Route the sample
+        shell: powershell
+        run: |
+          cd (Get-ChildItem "$env:USERPROFILE\Downloads\copperway" -Directory)[0].FullName
+          Copy-Item tests\fixtures\si "$env:USERPROFILE\Documents\copperway-sample\si" -Recurse
+          $py = "$env:USERPROFILE\copperway\mamba\envs\pcbroute\python.exe"
+          & $py -m copperway.cli auto "$env:USERPROFILE\Documents\copperway-sample\si\si.kicad_pcb" -o "$env:USERPROFILE\copperway-results\si"
+          if ($LASTEXITCODE) { throw "auto: exit code $LASTEXITCODE" }
+          & $py -m copperway.cli verify "$env:USERPROFILE\copperway-results\si\best\si.kicad_pcb" --strict
+          if ($LASTEXITCODE) { throw "verify: exit code $LASTEXITCODE" }
+
+  linux:
+    name: install and route on fresh Linux
+    needs: zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: copperway-zip
+      - name: Install KiCad 10
+        run: |
+          sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
+          sudo apt-get install -y -q --no-install-recommends kicad
+          kicad-cli --version
+      - name: Extract and set up
+        run: |
+          unzip -q copperway.zip -d ~/cw && cd ~/cw/copperway-*
+          time bash scripts/setup_env.sh
+      - name: Route the sample
+        run: |
+          cd ~/cw/copperway-*
+          py=.work/mamba/envs/pcbroute/bin/python
+          $py -m copperway.cli auto tests/fixtures/si/si.kicad_pcb -o ~/out
+          $py -m copperway.cli verify ~/out/best/si.kicad_pcb --strict

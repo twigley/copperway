@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "copperway"
-version = "0.0.1"
+version = "0.1.0"
 description = "Placer and GPU router for KiCad boards"
 requires-python = ">=3.12"
 # PolyForm Shield has no SPDX identifier, so this is a LicenseRef. Third-party files: THIRD_PARTY.md.
