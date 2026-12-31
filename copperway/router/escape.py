@@ -257,7 +257,7 @@ def plan(g, built, forced: list[int], planes=()) -> dict:
         free = lambda o: (o == FREE) | (o == k)  # noqa: E731
         lab, _ = ndimage.label(free(on[l][box]))
         mine = np.isin(lab, np.unique(lab[cells[:, 1] - i0, cells[:, 2] - j0])) & (lab > 0)
-        via = free(vias[-1][(slice(None), *box)]).all(0)
+        via = free(vias[-1][(slice(None), *box)]).all(0) & (g.L > 1)  # (a via leads nowhere on a board with one layer)
         return not (mine[0].any() or mine[-1].any() or mine[:, 0].any() or mine[:, -1].any() or (mine & via).any())
 
     def ball_ways(fp, raster) -> None:
