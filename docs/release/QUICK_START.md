@@ -79,7 +79,7 @@ of open connections (0) and where the files are.
 & $py -m copperway.cli verify "$env:USERPROFILE\copperway-results\si\best\si.kicad_pcb" --strict --fab jlcpcb
 ```
 
-**You should see** `result: BOARD CLEAN`, `checks: kicad-cli passed, fab passed`, exit code 0.
+**You should see** a block of JSON that ends with `"ok": true`, and exit code 0.
 
 ## 6. Use your own board
 
