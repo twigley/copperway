@@ -3,7 +3,8 @@ name: pod-image
 
 on:
   push:
-    paths: ["docker/pod/**", ".github/workflows/pod-image.yml"]
+    branches: ["**"]  # not tags: GitHub ignores "paths" for a tag, so each release would build this image
+    paths: ["docker/pod/**"]
   workflow_dispatch:
 
 permissions:
