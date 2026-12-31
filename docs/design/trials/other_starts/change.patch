@@ -1,0 +1,169 @@
+diff --git a/copperway/router/route.py b/copperway/router/route.py
+index abc328b..2228378 100644
+--- a/copperway/router/route.py
++++ b/copperway/router/route.py
+@@ -141,6 +141,9 @@ ROUND_CUT = 0.9  # share of the budget after which a negotiation round stops bet
+ RETRY_BEFORE = 0.5  # share of the budget after which no new negotiation starts on what is left unrouted
+ LAST_TRY = 0.05  # share of the budget that the last try of the open connections may take (_last_try)
+ SPARE = True  # use the time that is left at the end for more tries of the open connections (_spare_time)
++STARTS = int(os.environ.get("COPPERWAY_STARTS", "0"))  # rounds from which the legalisation starts again when the negotiation ends by time (0: off; #92)
++STARTS_SHARE = 0.06  # share of the budget for these starts
++STARTS_ROUNDS = 100  # they come from the last so many rounds, and from the best round
+ SPARE_MISSES = 12  # tries in a row without a gain before that ends
+ SPARE_LEARN = 0.4  # what a path that rips others adds to the cost of its cells, for the next tries
+ SPARE_TIDY = 1.5  # it leaves this many times as long as the clean-up passes took, for the same passes on its result
+@@ -396,6 +399,7 @@ class Router:
+         self._island_pads: set[int] = set()  # plane pads given a repair track (_repair_planes)
+         self.occ_t = torch.zeros((L * H * W,), device=dev)
+         self.occ_v = torch.zeros((H * W,), device=dev)
++        self.starts: list[int] = []  # open connections after the legalisation from each round (_other_starts)
+         self.occ_up = (torch.zeros_like(self.occ_t), torch.zeros_like(self.occ_v)) if any(self.low) and not all(self.low) else None
+         self.foot: dict[int, tuple[torch.Tensor, torch.Tensor]] = rounds_mod.Feet()
+         self._bits, self._heads = None, {}  # (_foot_core, _head)
+@@ -2004,6 +2008,39 @@ class Router:
+             self.route_batch([j], pres, hard=True)
+         return j["path"] is not None
+ 
++    def _legal_from_here(self, pres: float, roomy: bool, late, say) -> None:
++        """Legalise: rip every connection still in conflict, re-route one by one around everything committed; one that finds no way takes its
++        least-conflicting path and rips what it runs into (each at most 3 times)."""
++        bad = [j for j, c in zip(self.jobs, self.all_conflicts()) if (len(c) and id(j) not in self.locked) or j["path"] is None]
++        for j in self.jobs:  # what happens to each connection from here on (why.py reads it for the open ones)
++            j["end"] = {"clean": True}
++        for j in bad:
++            j["end"]["clean"] = False
++            j["path"] = None
++        self._refresh({j["net"] for j in bad})
++        self._legalise(sorted(bad, key=lambda q: len(q["src"]) + len(q["dst"])), pres, roomy, late, say)
++
++    def _other_starts(self, rounds: list, legalise, took: float, end: float) -> None:
++        """The board is legal. Legalise again from other rounds of the negotiation (connection id -> path), and keep the result with the fewest
++        open connections: this number changes much from round to round, and the conflicts of a round say little about it. took: seconds of one
++        legalisation. end: time.monotonic() after which none starts."""
++        kept, self.starts = self._keep(), [len(self._open())]
++        best = self.starts[0]
++        current = True
++        for paths in rounds:
++            if not best or stop.requested() or self.oom or time.monotonic() + took > end:
++                break
++            for j in self.jobs:
++                j["path"] = paths.get(id(j))
++            self._refresh(set(self.by_net))
++            legalise()
++            self.starts.append(len(self._open()))
++            current = self.starts[-1] < best
++            if current:
++                kept, best = self._keep(), self.starts[-1]
++        if not current:
++            self._put_back(kept)
++
+     def _legalise(self, queue: list, pres: float, wider: bool, late, say=lambda: None, learn: float = 0.0) -> None:
+         """Route the connections of the queue one by one around everything committed. One that finds no way takes its
+         least-conflicting path and rips what it runs into (each at most RIP_LIMIT times), which joins the queue. late():
+@@ -2135,6 +2172,8 @@ class Router:
+         # (pico-ice: 4 conflicts stuck from round 120, 9 unrouted at 120 s of a 3600 s budget)
+         while True:
+             pres, hist_inc = 0.5, 0.4
++            recent: list = []  # (conflicted + failed, the paths) of the last rounds
++            timed_out = False
+             best, best_at, nudged = None, 0, False  # fewest conflicted + failed so far, the round it came
+             gridmod.TIE = 0.0
+             for it in range(iters):
+@@ -2165,6 +2204,9 @@ class Router:
+                 if best is None or len(bad) + len(failed) < best:
+                     best, best_at = len(bad) + len(failed), it
+                     snap = {id(j): j["path"] for j in self.jobs}
++                elif STARTS:
++                    recent.append((len(bad) + len(failed), {id(j): j["path"] for j in self.jobs}))
++                    del recent[:-STARTS_ROUNDS]
+                 timed_out = time.monotonic() - t0 > budget_s * 0.8 or stop.requested() or self.oom
+                 if (not bad and not grown) or timed_out:
+                     break
+@@ -2188,18 +2230,15 @@ class Router:
+                     j["path"] = snap[id(j)]
+                 self._refresh(set(self.by_net))
+                 log({"restored": best_at})
+-            # legalise: rip every connection still in conflict, re-route one by one around everything committed; one
+-            # that finds no way takes its least-conflicting path and rips what it runs into (each at most 3 times)
+-            bad = [j for j, c in zip(self.jobs, self.all_conflicts()) if (len(c) and id(j) not in self.locked) or j["path"] is None]
+-            for j in self.jobs:  # what happens to each connection from here on (why.py reads it for the open ones)
+-                j["end"] = {"clean": True}
+-            for j in bad:
+-                j["end"]["clean"] = False
+-                j["path"] = None
+-            self._refresh({j["net"] for j in bad})
++            legalise = lambda roomy: self._legal_from_here(pres, roomy, lambda: _late(t0, legal_s), say)  # noqa: E731
+             # negotiation ended before its time: room for wider searches
+             roomy = time.monotonic() - t0 < budget_s * 0.8 and not stop.requested() and not self.oom
+-            self._legalise(sorted(bad, key=lambda q: len(q["src"]) + len(q["dst"])), pres, roomy, lambda: _late(t0, legal_s), say)
++            t1, last = time.monotonic(), {id(j): j["path"] for j in self.jobs}
++            legalise(roomy)
++            if STARTS and timed_out:
++                others = [x for x in (snap, *(x for _, x in sorted(recent, key=lambda x: x[0]))) if any(x[k] is not p for k, p in last.items())]
++                self._other_starts(others[:STARTS], lambda: legalise(roomy),
++                                   time.monotonic() - t1, t0 + budget_s * (0.8 + STARTS_SHARE))
+             # plane pads that tracks cut off: their repair tracks are negotiated with the rest (pico-ice: 9 of 19
+             # unrouted when only tried once, after the improvement pass)
+             before = self._keep()
+@@ -2342,7 +2381,7 @@ class Router:
+             joined = smaller_vias()
+         unrouted = sum(1 for j in self.jobs if j["path"] is None)
+         prof = {k: round(v, 1) for k, v in self.prof.items()} | dict(gridmod.STATS)
+-        return {"connections": len(self.jobs), "unrouted": unrouted, "rounds": rounds, "seconds": round(time.monotonic() - t0, 1),
++        return {**({"starts": self.starts} if self.starts else {}), "connections": len(self.jobs), "unrouted": unrouted, "rounds": rounds, "seconds": round(time.monotonic() - t0, 1),
+                 **did, **({"joined_by_smaller_vias": joined} if joined else {}), "profile": prof, **({"spare_time": spare} if spare is not None else {}),
+                 **({"step_failures": self.step_failures} if self.step_failures else {})}
+ 
+diff --git a/tests/test_other_starts.py b/tests/test_other_starts.py
+new file mode 100644
+index 0000000..3f7d73c
+--- /dev/null
++++ b/tests/test_other_starts.py
+@@ -0,0 +1,47 @@
++"""When the negotiation ends by time, the router legalises from several of its rounds and keeps the result with the fewest open connections
++(Router._other_starts, issue 92)."""
++import time
++
++import pytest
++
++from test_open_reasons import _board
++from test_spare_time import _run, _sound
++
++
++def _legal(tmp_path):
++    pads = [(f"{n}{q}", x, y, n) for n, y in (("A", 4), ("B", 8), ("C", 12)) for q, x in ((1, 3), (2, 17))]
++    r, _ = _run(_board(tmp_path, 20, 16, pads))
++    return r, {id(j): j["path"] for j in r.jobs}, [j for j in r.jobs if j["path"] is not None]
++
++
++@pytest.mark.parametrize("results, best", [([0, 2], 2), ([2, 0, 1], 2), ([0, 0], 1)])
++def test_the_start_with_the_fewest_open_connections_stays(tmp_path, results, best):
++    """The board begins with 1 routed connection. Each start leaves `results` routed: the most routed ones stay, with their maps."""
++    r, paths, routed = _legal(tmp_path)
++    assert len(routed) == len(r.jobs) == 3
++    r._refresh(set(r.by_net))
++
++    def leave(n):
++        for j in r.jobs:
++            j["path"] = None
++        for j in routed[:n]:
++            j["path"] = paths[id(j)]
++        r._refresh(set(r.by_net))
++    leave(1)
++    todo, seen = iter(results), []
++
++    def legalise():  # (it gets the paths of the round)
++        seen.append(sum(j["path"] is not None for j in r.jobs))
++        leave(next(todo))
++    r._other_starts([paths] * len(results), legalise, 0.0, time.monotonic() + 60)
++    assert seen == [len(routed)] * len(results)
++    assert r.starts == [len(r.jobs) - 1, *(len(r.jobs) - n for n in results)]
++    assert sum(j["path"] is not None for j in r.jobs) == best
++    _sound(r)
++
++
++def test_no_start_after_the_time(tmp_path):
++    r, paths, _ = _legal(tmp_path)
++    r._other_starts([paths], lambda: pytest.fail("too late"), 5.0, time.monotonic() + 4)
++    assert len(r.starts) == 1
++    _sound(r)
