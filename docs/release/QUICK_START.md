@@ -1,6 +1,6 @@
 # Quick start: your first board in 15 minutes
 
-Status: draft for the first release, 2026-12-31. The commands were checked again on one Windows 11 laptop that day. Nobody has checked the
+Status: current, 2026-12-31. The commands were checked again on one Windows 11 laptop that day. Nobody has checked the
 button steps on a clean PC.
 
 This takes you from nothing to a routed sample board. The sample is a little test board we made ourselves, with 17 single-pad parts and 8
@@ -18,7 +18,7 @@ You don't need git, Python, WSL, a graphics card or administrator rights.
 
 ## 1. Install (about 3 to 10 minutes)
 
-1. Download the Copperway ZIP file. <!-- RELEASE: use the link of the tagged release, not main.zip -->
+1. Download [the Copperway ZIP file](https://github.com/twigley/copperway/releases/latest/download/copperway.zip).
 2. Right-click it and choose **Extract All**. Don't run Copperway from inside the ZIP.
 3. Open folders until you see `Start-copperway`. Keep this folder, because Copperway runs from it.
 4. Double-click `Start-copperway`. If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**. It warns you because the

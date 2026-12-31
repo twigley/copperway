@@ -35,10 +35,13 @@ jobs:
         run: |
           ls -l wheels
           python scripts/amd_session.py --check-wheel wheels/*.whl
+      - name: Licence texts of the Rust packages
+        if: runner.os == 'Linux'
+        run: python scripts/rust_notices.py wheels/THIRD_PARTY_RUST.txt
       - uses: actions/upload-artifact@v4
         with:
           name: core-${{ runner.os }}
-          path: wheels/*.whl
+          path: wheels/*
           if-no-files-found: error
 
   zip:
@@ -57,7 +60,7 @@ jobs:
           v=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           test "$(ls wheels/*win_amd64.whl | wc -l)" = 1 && test "$(ls wheels/*manylinux*x86_64.whl | wc -l)" = 1
           git archive --format=zip -o copperway.zip --prefix="copperway-$v/wheels/" \
-            $(for w in wheels/*.whl; do echo "--add-file=$w"; done) --prefix="copperway-$v/" HEAD
+            $(for w in wheels/*.whl wheels/THIRD_PARTY_RUST.txt; do echo "--add-file=$w"; done) --prefix="copperway-$v/" HEAD
           sha256sum copperway.zip | tee copperway.zip.sha256
           ls -l copperway.zip; unzip -l copperway.zip | grep -E "wheels|Start-copperway|LICENSE"
       - uses: actions/upload-artifact@v4
@@ -117,7 +120,7 @@ jobs:
           kicad-cli --version
       - name: Extract and set up
         run: |
-          unzip -q copperway.zip -d ~/cw && cd ~/cw/copperway-*
+          mkdir ~/cw && python3 -m zipfile -e copperway.zip ~/cw && cd ~/cw/copperway-*
           time bash scripts/setup_env.sh
       - name: Route the sample
         run: |

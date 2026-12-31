@@ -101,7 +101,7 @@ under another licence, if the notices stay.
 | askiff | Apache-2.0 | Runtime |
 | torch (CUDA, XPU or CPU build) | Apache-2.0, BSD and MIT components | GPU router |
 | matplotlib | Matplotlib licence (PSF-based) | Optional plots |
-| 18 Rust crates (pyo3, cudarc and their dependencies) | MIT or Apache-2.0, plus ISC (libloading) and Unicode-3.0 (unicode-ident) | Optional compiled core |
+| 18 Rust crates (pyo3, cudarc and their dependencies) | MIT or Apache-2.0, plus ISC (libloading), Unicode-3.0 (unicode-ident) and Apache-2.0 with the LLVM exception (target-lexicon) | Compiled search core. The release ZIP has their licence texts in `wheels/THIRD_PARTY_RUST.txt` |
 
 The Intel XPU build of torch installs Intel runtime packages (oneMKL, oneCCL, DPC++ runtime, TBB and others) under
 Intel's own licences, which are not open source. The repository does not contain them. pip installs them on the

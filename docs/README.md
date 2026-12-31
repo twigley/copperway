@@ -23,7 +23,8 @@ Start with the first table below. Everything after it is background. The last co
 
 | Document | Content | Status |
 |---|---|---|
-| [Release notes](release/RELEASE_NOTES.md) | Version proposal, what works, what does not | draft |
+| [Release notes](release/RELEASE_NOTES.md) | What works in version 0.1.0, and what does not | current |
+| [Making a release](release/MAKING_A_RELEASE.md) | How the ZIP file is built, tried and published | current |
 | [Quick start](release/QUICK_START.md) | First board in 15 minutes, with a sample board | draft |
 | [Feedback form](release/FEEDBACK.md) | Questions for testers, and what to send and not to send | draft |
 | [Clean-PC test](release/CLEAN_PC_TEST.md) | Checklist of 15 to 20 minutes on a PC that never had Copperway | draft |

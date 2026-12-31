@@ -1,6 +1,6 @@
 # Feedback form and what to send
 
-Status: draft for the first release, 2026-12-22.
+Status: current, 2026-12-31.
 
 Thank you for trying Copperway. This page has a short form and a list of what to send and what to keep.
 It takes about 5 minutes. Answer in plain words. Skip any question that you do not want to answer.
@@ -33,7 +33,10 @@ before you send it.
 
 ## How to send
 
-Send the form and the files by the way that the person who gave you Copperway names. <!-- RELEASE: the owner names the address or the issue page here. This text names none. -->
+Open [an issue on GitHub](https://github.com/twigley/copperway/issues/new) and paste the form into it. You need a free GitHub account.
+
+**Everyone can read an issue, including the files you attach.** Take out anything private first. If someone gave you Copperway in person, you can
+also send the form to them directly.
 
 ## The form
 
@@ -82,5 +85,5 @@ copperway feedback
 
 ## What we do with it
 
-We read each answer. We fix what we can, and we change the guide where it confused you. We keep your answers
-private. We publish only counts and quotes that do not name you or your design, and only with your permission.
+We read each answer. We fix what we can, and we change the guide where it confused you. An issue on
+GitHub is public. If you sent your answers to us directly, we keep them private: we publish only counts and quotes that do not name you or your design, and only with your permission.

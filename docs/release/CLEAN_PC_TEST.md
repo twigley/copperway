@@ -1,12 +1,12 @@
 # Clean-PC test
 
-Status: draft for the owner, 2026-12-22. Time: 15 to 20 minutes.
+Status: ready to use, 2026-12-31. Nobody has done this test yet. Time: 15 to 20 minutes.
 
 Use a Windows 10 or 11 PC that never had Copperway, and ideally never had a Python install on the PATH. KiCad 10 can be
 there. Do the steps in order. Write down the time of each step and what you saw. Do not fix anything by hand: if a step
 fails, write what the screen said, then go on if you can.
 
-The ZIP file for this test comes from the build of the release (see [release notes](RELEASE_NOTES.md#version-proposal)).
+The ZIP file for this test comes from the build of the release ([how to make a release](MAKING_A_RELEASE.md)).
 Do not use a folder that is a copy of the development folder.
 
 **Pass:** steps 1 to 9 give the expected result. A step with `(info)` does not decide the pass.

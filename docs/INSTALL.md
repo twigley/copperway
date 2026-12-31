@@ -17,7 +17,7 @@ You'll need 64-bit Windows 10 or 11, 4 GB of free disk space, and an internet co
 graphics card or administrator rights.
 
 1. Install [KiCad 10 for Windows](https://www.kicad.org/download/windows/), in the folder the installer suggests.
-2. Download [Copperway as a ZIP file](https://github.com/twigley/copperway/archive/refs/heads/main.zip).
+2. Download [Copperway as a ZIP file](https://github.com/twigley/copperway/releases/latest/download/copperway.zip).
 3. Right-click it and choose **Extract All**. Don't try to run Copperway from inside the ZIP.
 4. Open folders until you see `Start-copperway`. Keep this folder, because Copperway runs from it.
 5. Double-click `Start-copperway`. It looks for KiCad 10 and checks your disk space. If something's missing it stops and tells you what to do.
@@ -98,16 +98,19 @@ work. The askiff round-trip is only advisory, so a failure there shows up as `WA
 
 ## Windows with WSL2
 
-Use this if you already work in WSL2, or if you have an Nvidia card and want its full speed. You need Ubuntu 24.04 in WSL2, `git`, `curl`,
+Use this if you already work in WSL2, or if you have an Nvidia card and want its full speed. You need Ubuntu 24.04 in WSL2, `curl`,
 and KiCad 10 installed on Windows in its default folder.
 
 1. Get the code and run the setup script in a WSL terminal. It doesn't need `sudo`, and you can run it again whenever you like.
 
    ```bash
-   git clone https://github.com/twigley/copperway.git ~/copperway
+   curl -fL https://github.com/twigley/copperway/releases/latest/download/copperway.zip -o copperway.zip
+   python3 -m zipfile -e copperway.zip . && mv copperway-*/ ~/copperway
    cd ~/copperway
    bash scripts/setup_env.sh
    ```
+
+   If you'd rather have the latest code, use `git clone https://github.com/twigley/copperway.git ~/copperway` instead of the first two lines.
 
 2. Put an icon on the Windows Desktop, then double-click it:
 
@@ -121,7 +124,8 @@ and KiCad 10 installed on Windows in its default folder.
    export PATH="$PWD/.work/mamba/envs/pcbroute/bin:$PATH"
    ```
 
-4. Got an Nvidia card? [Build the fast search core](#build-the-search-core-for-an-nvidia-card) as well. It makes a big difference.
+4. Got an Nvidia card? The ZIP file includes the fast search core, and the setup installs it. If you cloned the repository instead,
+   [build the core](#build-the-search-core-for-an-nvidia-card) as well. It makes a big difference.
 
 Copperway looks for `/mnt/c/Program Files/KiCad/*/bin/kicad-cli.exe`. If your KiCad lives somewhere else, set `COPPERWAY_KICAD_CLI` to the full
 path of `kicad-cli`.
@@ -163,7 +167,7 @@ To choose yourself, use `--device cuda|xpu|cpu` or set `COPPERWAY_DEVICE`.
 | Hardware | Where it stands |
 |---|---|
 | CPU with numba | Works everywhere. The setup installs numba |
-| Nvidia, in WSL2 with the Windows Nvidia driver | The fastest option we've tested, once you've built the [search core](#build-the-search-core-for-an-nvidia-card). The setup installs PyTorch for CUDA and CuPy when `nvidia-smi` works. Without the core you get the slower Triton scans, or the CPU if there's no C compiler. Copperway tells you which one it's using |
+| Nvidia, in WSL2 with the Windows Nvidia driver | The fastest option we've tested, with the search core, which comes with the release. The setup installs PyTorch for CUDA and CuPy when `nvidia-smi` works. Without the core you get the slower Triton scans, or the CPU if there's no C compiler. Copperway tells you which one it's using |
 | Nvidia, on Windows without WSL | New, and needs the search core too. It ran clean on one card (RTX 3070 Ti, 2026-12-23): the search was 1.1 to 4.3 times faster than on the CPU, and whole runs 0.98 to 2.3 times. The setup offers it when it sees a card, or run `.\Start-copperway.cmd -Gpu`. You need driver 595 or newer, 2.4 GB of download, and 5.4 GB of disk (10 GB free during the setup). If the core won't start, Copperway uses the CPU. See [Native Windows](platforms/NATIVE_WINDOWS.md#gpu-facts) |
 | Intel graphics (PyTorch XPU), in WSL2 or Linux | Works. Tested on one Lunar Lake chip (Arc 140V). The Triton scans need `sudo apt install libze-dev` (Ubuntu). Use Intel compute runtime 26.40 or newer: older versions get four basic operations wrong. Copperway works around that, but runs about 20% slower. See [Intel XPU](platforms/INTEL_XPU.md) |
 | Intel graphics, on Windows without WSL | Not worth it unless you set up a compiler by hand. See [Native Windows](platforms/NATIVE_WINDOWS.md) |
@@ -174,8 +178,9 @@ On WSL2 and Linux, the setup installs the Intel build of PyTorch when it doesn't
 
 ### Build the search core for an Nvidia card
 
-The fast search is a small compiled package called `pcbroute_core`. We plan to ship it ready-made with each release, but **there hasn't been a
-release yet**, so for now you build it yourself. It took about ten seconds on our laptop once Rust was installed.
+The fast search is a small compiled package called `pcbroute_core`. The ZIP file of a release has it ready-made for Windows and Linux, so **you only
+need this section if you cloned the repository** or downloaded the source code. Building it took about ten seconds on our laptop once Rust was
+installed.
 
 In WSL2 or Linux, in the Copperway folder, after the normal setup:
 
@@ -188,7 +193,7 @@ PY="$PWD/.work/mamba/envs/pcbroute/bin/python"
 bash scripts/setup_env.sh                                          # finds the file in wheels/ and installs it
 ```
 
-Do this again whenever you update Copperway. The setup only installs a core that was built from the same source code. If you skip the
+Do this again whenever you update your clone. The setup only installs a core that was built from the same source code. If you skip the
 rebuild, your old core keeps running but without the newer, faster steps.
 
 On Windows without WSL you also need the Visual Studio C++ build tools. The steps are in

@@ -1,6 +1,7 @@
 # Package check: what must not ship
 
-Status: draft, 2026-12-22. We checked the 326 files that git tracks, at the head of `integrate-2026-12-21`. A release ZIP
+Status: dated record, 2026-12-22. The repository has been public since then, and the release ZIP is now
+built as [Making a release](MAKING_A_RELEASE.md) describes. We checked the 326 files that git tracks, at the head of `integrate-2026-12-21`. A release ZIP
 file made with `git archive` holds only these files. It holds no `.git` folder and no history. A GitHub "Download ZIP" of
 a branch holds the same files.
 

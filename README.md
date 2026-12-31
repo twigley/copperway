@@ -18,7 +18,7 @@ New to PCB design? Start with the [user guide](docs/USER_GUIDE.md). Curious what
 This is for Windows 10 or 11. You don't need WSL, git, a graphics card or administrator rights.
 
 1. Install [KiCad 10 for Windows](https://www.kicad.org/download/windows/), in the folder the installer suggests.
-2. Download [Copperway as a ZIP file](https://github.com/twigley/copperway/archive/refs/heads/main.zip).
+2. Download [Copperway as a ZIP file](https://github.com/twigley/copperway/releases/latest/download/copperway.zip).
 3. Right-click it, choose **Extract All**, and open folders until you see `Start-copperway`.
 4. Double-click `Start-copperway`. If Windows warns you about it, read [why it does that](docs/INSTALL.md#if-windows-shows-a-warning).
 5. Press Enter. It downloads about 0.4 GB, takes up about 2.6 GB, and needs 3 to 10 minutes depending on your connection.
@@ -43,8 +43,8 @@ including where it still falls short.
 **You don't need an Nvidia card, but it's slower without one.** On 2026-12-22, a laptop with an Intel Core Ultra 7 258V and no Nvidia card connected three
 small boards completely: 8 connections in 10 s, 20 in 11 s, and 125 in 121 s. The very first run took 16 s longer while the router got
 ready. We haven't timed a board of 400 connections that way. Time grows faster than the number of connections, so expect several minutes for a
-big one. To get the full speed from an Nvidia card you currently have to
-[build one small part yourself](docs/INSTALL.md#build-the-search-core-for-an-nvidia-card).
+big one. With an Nvidia card, use the ZIP file from the release. It includes
+the compiled search core that gives you the full speed ([more about graphics cards](docs/INSTALL.md#gpu-support)).
 
 **Big boards often stay unfinished.** On 2026-12-23, 77 of our 135 test boards of all sizes were fully connected, but only 11 of the 36 with more
 than 500 connections. The router has improved since then, but we haven't measured the big ones again as a set. For large BGA chips, FPGAs and
