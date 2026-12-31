@@ -1,6 +1,6 @@
 # Native Linux (no WSL)
 
-Status: implemented 2026-12-09, **untested on a real native Linux machine**. Developed on WSL2; the native case was
+Status: implemented 2026-12-09. **On 2026-12-31 the setup and the sample board worked on a fresh Ubuntu 24.04 machine** (at GitHub, no graphics card, command line only). Developed on WSL2; the native case was
 simulated with `COPPERWAY_NO_WSL=1` and monkeypatched detection (`tests/test_native_linux.py`), plus a doctor run with
 `COPPERWAY_NO_WSL=1` and a PATH without Windows entries. Copperway remains a single-user local tool.
 

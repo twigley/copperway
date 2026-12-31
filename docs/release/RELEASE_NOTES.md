@@ -32,7 +32,8 @@ Linux and Mac, see the [install guide](https://github.com/twigley/copperway/blob
 - **Some systems are barely tested.** We've tried one AMD card, on Linux. Nobody has done a full run on a Mac.
 - **Windows may warn you** when you start it, because the file isn't signed
   ([what to do](https://github.com/twigley/copperway/blob/main/docs/INSTALL.md#if-windows-shows-a-warning)).
-- **Nobody outside the project has installed it on a clean PC yet.** If you're the first, please
+- **No person outside the project has installed it yet**, although this ZIP does install and route the sample board on fresh Windows and Linux
+  machines at GitHub. If you're the first, please
   [tell us how it went](https://github.com/twigley/copperway/blob/main/docs/release/FEEDBACK.md).
 
 The [limitations](https://github.com/twigley/copperway/blob/main/docs/LIMITATIONS.md) page has the full list.

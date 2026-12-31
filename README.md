@@ -25,8 +25,8 @@ This is for Windows 10 or 11. You don't need WSL, git, a graphics card or admini
 
 Your browser then opens the Copperway page, and next time there's a **Copperway** icon on your Desktop.
 
-A full install into an empty folder has worked on the developer's own Windows 11 laptop (2026-12-22). As far as we know, nobody has
-tried it on a clean PC yet. If you're the first, we'd love to hear how it went: there's a [feedback form](docs/release/FEEDBACK.md).
+On 2026-12-31 this ZIP file installed and routed the sample board on fresh Windows and Linux machines at GitHub. As far as we know, no person
+has tried it on a clean PC yet. If you're the first, we'd love to hear how it went: there's a [feedback form](docs/release/FEEDBACK.md).
 
 On WSL2, Linux or a Mac, or if you want to use a graphics card, see the [install guide](docs/INSTALL.md).
 

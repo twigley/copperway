@@ -7,7 +7,7 @@ Status: current, 2026-12-31.
 | Windows 10 or 11 | [Windows](#windows) | Two runs on one Windows 11 laptop, from a board that was already placed. The run on the CPU was clean in 72.5 s. On 2026-12-22 a full install with the start file into an empty folder worked, and three boards routed on the CPU. Nobody outside the project has tried it on a clean PC |
 | Windows with WSL2 (Linux inside Windows) | [WSL2](#windows-with-wsl2) | Where most of the development and testing happens |
 | Mac | [macOS](#macos) | Tried on one Apple Silicon Mac, but never a full run from start to finish |
-| Linux | [Linux](#native-linux) | The setup has only been simulated |
+| Linux | [Linux](#native-linux) | On 2026-12-31 the setup worked on a fresh Ubuntu 24.04 machine without a graphics card, and the sample board came out clean. Nobody has tried it on a desktop PC |
 
 Not sure? Start with the Windows section. The others are optional.
 
@@ -168,7 +168,7 @@ To choose yourself, use `--device cuda|xpu|cpu` or set `COPPERWAY_DEVICE`.
 |---|---|
 | CPU with numba | Works everywhere. The setup installs numba |
 | Nvidia, in WSL2 with the Windows Nvidia driver | The fastest option we've tested, with the search core, which comes with the release. The setup installs PyTorch for CUDA and CuPy when `nvidia-smi` works. Without the core you get the slower Triton scans, or the CPU if there's no C compiler. Copperway tells you which one it's using |
-| Nvidia, on Windows without WSL | New, and needs the search core too. It ran clean on one card (RTX 3070 Ti, 2026-12-23): the search was 1.1 to 4.3 times faster than on the CPU, and whole runs 0.98 to 2.3 times. The setup offers it when it sees a card, or run `.\Start-copperway.cmd -Gpu`. You need driver 595 or newer, 2.4 GB of download, and 5.4 GB of disk (10 GB free during the setup). If the core won't start, Copperway uses the CPU. See [Native Windows](platforms/NATIVE_WINDOWS.md#gpu-facts) |
+| Nvidia, on Windows without WSL | New, and needs the search core too. It ran clean on one card (RTX 3070 Ti, 2026-12-23): the search was 1.1 to 4.3 times faster than on the CPU, and whole runs 0.98 to 2.3 times. The setup offers it when it sees a card, or run `.\Start-copperway.cmd -Gpu`. You need driver 595 or newer, 2.4 GB of download, and 5.4 GB of disk (10 GB free during the setup). On 2026-12-31 it also ran on an RTX 3070 Laptop, about as fast as in WSL2 on the one mid-size board we tried. If the core won't start, Copperway uses the CPU. See [Native Windows](platforms/NATIVE_WINDOWS.md#gpu-facts) |
 | Intel graphics (PyTorch XPU), in WSL2 or Linux | Works. Tested on one Lunar Lake chip (Arc 140V). The Triton scans need `sudo apt install libze-dev` (Ubuntu). Use Intel compute runtime 26.40 or newer: older versions get four basic operations wrong. Copperway works around that, but runs about 20% slower. See [Intel XPU](platforms/INTEL_XPU.md) |
 | Intel graphics, on Windows without WSL | Not worth it unless you set up a compiler by hand. See [Native Windows](platforms/NATIVE_WINDOWS.md) |
 | Apple graphics (`--device mps`) | Only if you ask for it. It was no faster than the CPU in one test. See [Apple GPU](platforms/APPLE_MPS.md) |
