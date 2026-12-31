@@ -30,7 +30,7 @@ from .grid import FREE, _claim, margin, pad_dist
 EPS = 1e-5  # mm; KiCad's DRC allows 0.5 um
 SQ2 = math.sqrt(2.0)
 SHUT_MM = 1.5  # a pin whose copper cannot get this far away, nor reach a place for a via, is shut
-BALLS = os.environ.get("COPPERWAY_BALLS", "0") != "0"  # ways out on the exact middle lines between the balls of a ball grid (#94)
+BALLS = os.environ.get("COPPERWAY_BALLS", "1") != "0"  # ways out on the exact middle lines between the balls of a ball grid (#94)
 BALL_PADS = 36  # a part with at least this many pads on a square raster is a ball grid
 BALL_ORDERS = 4  # orders of the shut balls to try: a way takes the lines that another one needs
 TURNS = 4  # how often to plan the escapes of a board again for the pins that are still shut
