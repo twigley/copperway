@@ -62,6 +62,7 @@ Start with the first table below. Everything after it is background. The last co
 | [Comparison with KiCadRoutingTools](design/trials/krt/README.md) | Protocol of a sealed test on 14 boards, stopped after one run each. [Results](design/trials/krt/RESULTS.md): where it is better, why, and what we can take | design note |
 | [Benchmark of 2026-12-20](design/BENCHMARK_2026-12-20.md) | Net class changes against the commit before them, 43 boards | current |
 | [Benchmark of 2026-12-31](design/BENCHMARK_2026-12-31.md) | 81 easy and mid-size boards, three passes each, against 2026-12-23 | current |
+| [Comparison with Freerouting](design/FREEROUTING_COMPARISON.md) | Nine boards, one run each: who finishes more, how long it takes and why | current |
 | [Benchmark of 2026-12-23](design/BENCHMARK_2026-12-23.md) | The set of 135 boards: two runs on one day, by size, with the spread over connection orders | current |
 | [Benchmark of 2026-12-21](design/BENCHMARK_2026-12-21.md) | Kept copper, memory and pitch fixes on 43 boards, the held-out set and a baseline subset | current |
 | [Memory after the search and the zynq-som loss](design/POST_SEARCH_MEMORY_AND_ZYNQ_SOM.md) | The fab check memory fix and the grid pitch fix, with the runs behind them | design note (2026-12-21) |

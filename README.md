@@ -40,6 +40,9 @@ Between 59 and 61 of them came out fully connected, and 54 to 56 of those had no
 was with the designer's own placement, on a laptop with an Nvidia RTX 3070. The [benchmark](docs/design/BENCHMARK_2026-12-31.md) has the rest,
 including where it still falls short.
 
+**How does it compare with Freerouting?** In a [quick test on nine boards](docs/design/FREEROUTING_COMPARISON.md), Copperway fully connected 7 and Freerouting
+2.6.0 fully connected 2, mostly because Freerouting's tracks cut up the ground pours. We develop on those boards, so take it as a rough guide.
+
 **You don't need an Nvidia card, but it's slower without one.** On 2026-12-22, a laptop with an Intel Core Ultra 7 258V and no Nvidia card connected three
 small boards completely: 8 connections in 10 s, 20 in 11 s, and 125 in 121 s. The very first run took 16 s longer while the router got
 ready. We haven't timed a board of 400 connections that way. Time grows faster than the number of connections, so expect several minutes for a
